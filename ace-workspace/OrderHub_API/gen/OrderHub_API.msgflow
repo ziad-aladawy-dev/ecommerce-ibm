@@ -9,7 +9,7 @@ nsPrefix="gen_OrderHub_API.msgflow">
 <colorGraphic16 xmi:type="utility:GIFFileGraphic" resourceName="platform:/plugin/flowAPIgenerated/icons/full/obj16/OrderHub_API.gif"/>
 <colorGraphic32 xmi:type="utility:GIFFileGraphic" resourceName="platform:/plugin/flowAPIgenerated/icons/full/obj30/OrderHub_API.gif"/>
 <composition>
-<nodes xmi:type="ComIbmWSInput.msgnode:FCMComposite_1" xmi:id="FCMComposite_1_1" location="25,25" URLSpecifier="/api/v1*" parseQueryString="true" messageDomainProperty="JSON" faultFormat="JSON">
+<nodes xmi:type="ComIbmWSInput.msgnode:FCMComposite_1" xmi:id="FCMComposite_1_1" location="25,25" URLSpecifier="/api/v1*" parseQueryString="true" messageDomainProperty="BLOB" faultFormat="JSON">
 <translation xmi:type="utility:ConstantString" string="HTTP Input"/>
 </nodes>
 <nodes xmi:type="ComIbmRouteToLabel.msgnode:FCMComposite_1" xmi:id="FCMComposite_1_2" location="275,25">

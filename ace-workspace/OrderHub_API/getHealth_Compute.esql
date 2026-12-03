@@ -1,0 +1,57 @@
+CREATE COMPUTE MODULE getHealth_Compute
+
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		DECLARE corr CHARACTER COALESCE(Environment.Variables.CorrelationId, UUIDASCHAR);
+		DECLARE dbStatus CHARACTER 'UP';
+		DECLARE orderCount INTEGER 0;
+		DECLARE nextCheck CHARACTER;
+
+		-- INTERVAL demonstrates ESQL datetime arithmetic for the health cache window.
+		SET nextCheck = CAST(CURRENT_TIMESTAMP + INTERVAL '5' MINUTE AS CHARACTER FORMAT 'yyyy-MM-dd''T''HH:mm:ss');
+
+		BEGIN
+			DECLARE EXIT HANDLER FOR SQLSTATE LIKE '%'
+			BEGIN
+				SET dbStatus = 'DOWN';
+				SET Environment.Variables.Health.SqlState = SQLSTATE;
+				SET Environment.Variables.Health.SqlCode = SQLCODE;
+			END;
+			-- THE(...) returns a single scalar value from a database SELECT.
+			SET orderCount = THE(SELECT COUNT(*) FROM Database.ACEHUBDB.dbo.Orders);
+		END;
+
+		CREATE LASTCHILD OF OutputRoot DOMAIN('JSON') NAME 'JSON';
+		SET OutputRoot.JSON.Data.status = CASE WHEN dbStatus = 'UP' THEN 'UP' ELSE 'DEGRADED' END;
+		SET OutputRoot.JSON.Data.server = 'HUBServer';
+		SET OutputRoot.JSON.Data.database = dbStatus;
+		-- MQ nodes use the Integration Server default (Playground for the
+		-- independent server; OrderHubQM for the managed server).
+		SET OutputRoot.JSON.Data.queueManager = 'Integration server default';
+		SET OutputRoot.JSON.Data.queueDepthKnown = FALSE;
+		CREATE FIELD OutputRoot.JSON.Data.applications IDENTITY(JSON.Array);
+		SET OutputRoot.JSON.Data.applications.Item[1] = 'Common_SharedLib';
+		SET OutputRoot.JSON.Data.applications.Item[2] = 'FulfillmentEngine_App';
+		SET OutputRoot.JSON.Data.applications.Item[3] = 'OrderHub_API';
+		SET OutputRoot.JSON.Data.orderCount = orderCount;
+		SET OutputRoot.JSON.Data.nextCacheRefresh = nextCheck;
+		SET OutputRoot.JSON.Data.timestamp = com.hub.common.CurrentIsoTimestamp();
+
+		SET OutputRoot.Properties.MessageDomain = 'JSON';
+		SET OutputRoot.Properties.ContentType = 'application/json';
+		SET OutputRoot.HTTPResponseHeader."X-Correlation-Id" = corr;
+		SET Environment.Variables.CorrelationId = corr;
+		RETURN TRUE;
+	END;
+
+	CREATE PROCEDURE CopyMessageHeaders()
+	BEGIN
+		SET OutputRoot.Properties = InputRoot.Properties;
+	END;
+
+	CREATE PROCEDURE CopyEntireMessage()
+	BEGIN
+		SET OutputRoot = InputRoot;
+	END;
+
+END MODULE;

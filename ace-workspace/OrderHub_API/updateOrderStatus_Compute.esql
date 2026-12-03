@@ -1,0 +1,121 @@
+CREATE COMPUTE MODULE updateOrderStatus_Compute
+
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		DECLARE corr CHARACTER COALESCE(
+			InputRoot.HTTPRequestHeader."X-Correlation-Id",
+			Environment.Variables.CorrelationId,
+			UUIDASCHAR);
+		DECLARE orderId CHARACTER TRIM(COALESCE(
+			InputLocalEnvironment.REST.Input.Parameters.orderId,
+			InputLocalEnvironment.REST.Input.QueryString.orderId,
+			InputLocalEnvironment.HTTP.Input.QueryString.orderId,
+			''));
+		DECLARE newStatus CHARACTER UPPER(TRIM(COALESCE(InputRoot.JSON.Data.status, '')));
+		DECLARE comment CHARACTER COALESCE(InputRoot.JSON.Data.comment, '');
+		DECLARE oldStatus CHARACTER '';
+		DECLARE updatedAt CHARACTER CAST(CURRENT_TIMESTAMP AS CHARACTER FORMAT 'yyyy-MM-dd''T''HH:mm:ss.SSS');
+
+		IF orderId = '' THEN
+			THROW USER EXCEPTION CATALOG 'com.ibm.etools.mft.eb' MESSAGE 2951
+				VALUES('VALIDATION: orderId path parameter is required');
+		END IF;
+
+		-- CASE/WHEN keeps the allowed status list in one readable place.
+		CASE
+			WHEN newStatus = 'RECEIVED' THEN
+				SET newStatus = 'RECEIVED';
+			WHEN newStatus = 'PROCESSING' THEN
+				SET newStatus = 'PROCESSING';
+			WHEN newStatus = 'SHIPPED' THEN
+				SET newStatus = 'SHIPPED';
+			WHEN newStatus = 'DELIVERED' THEN
+				SET newStatus = 'DELIVERED';
+			WHEN newStatus = 'CANCELLED' THEN
+				SET newStatus = 'CANCELLED';
+			ELSE
+				THROW USER EXCEPTION CATALOG 'com.ibm.etools.mft.eb' MESSAGE 2951
+					VALUES('VALIDATION: status must be RECEIVED, PROCESSING, SHIPPED, DELIVERED or CANCELLED');
+		END CASE;
+
+		SET Environment.Variables.Query.Order.Row[] = PASSTHRU(
+			'SELECT Status AS status FROM dbo.Orders WHERE OrderId = ?'
+			TO Database.ACEHUBDB
+			VALUES(orderId));
+
+		IF CARDINALITY(Environment.Variables.Query.Order.Row[]) = 0 THEN
+			THROW USER EXCEPTION CATALOG 'com.ibm.etools.mft.eb' MESSAGE 2951
+				VALUES('Order NOT FOUND: ' || orderId);
+		END IF;
+		SET oldStatus = Environment.Variables.Query.Order.Row[1].status;
+
+		-- PASSTHRU statement form is used for the parameterized UPDATE.
+		PASSTHRU 'UPDATE dbo.Orders SET Status = ?, UpdatedAt = CURRENT_TIMESTAMP WHERE OrderId = ?'
+			TO Database.ACEHUBDB
+			VALUES(newStatus, orderId);
+
+		SET Environment.Variables.Order.OrderId = orderId;
+		SET Environment.Variables.Order.Status = newStatus;
+		SET Environment.Variables.CorrelationId = corr;
+
+		-- Branch 1: build the MQ event body and headers, then propagate to the
+		-- MQOutput terminal. DELETE NONE keeps the tree intact for the reply branch.
+		-- MQMD and MQRFH2 must precede the JSON body in physical tree order.
+		-- Do not copy HTTPRequestHeader into a message destined for MQOutput.
+		SET OutputRoot.Properties = InputRoot.Properties;
+		SET OutputRoot.MQMD.Version = 2;
+		SET OutputRoot.MQMD.Format = 'MQHRF2 ';
+		SET OutputRoot.MQMD.CorrelId = CAST(SUBSTRING(corr FROM 1 FOR 24) AS BLOB CCSID 1208);
+		SET OutputRoot.MQRFH2.Format = 'MQSTR   ';
+		SET OutputRoot.MQRFH2.NameValueCCSID = 1208;
+		SET OutputRoot.MQRFH2.usr.FlowName = 'updateOrderStatus';
+		SET OutputRoot.MQRFH2.usr.OrderId = orderId;
+		SET OutputRoot.MQRFH2.usr.EventType = 'ORDER_STATUS_UPDATED';
+		SET OutputRoot.MQRFH2.usr.NewStatus = newStatus;
+		SET OutputRoot.JSON = InputRoot.JSON;
+		SET OutputRoot.JSON.Data.eventType = 'ORDER_STATUS_UPDATED';
+		SET OutputRoot.JSON.Data.orderId = orderId;
+		SET OutputRoot.JSON.Data.oldStatus = oldStatus;
+		SET OutputRoot.JSON.Data.newStatus = newStatus;
+		SET OutputRoot.JSON.Data.comment = comment;
+		SET OutputRoot.JSON.Data.correlationId = corr;
+		SET OutputRoot.JSON.Data.updatedAt = updatedAt;
+
+		SET OutputRoot.Properties.MessageDomain = 'JSON';
+		SET OutputRoot.Properties.ContentType = 'application/json';
+
+		PROPAGATE TO TERMINAL 'out1' FINALIZE NONE DELETE NONE;
+
+		-- Branch 2: replace the MQ event with the REST response.
+		SET OutputRoot = InputRoot;
+		DELETE FIELD OutputRoot.JSON;
+		CREATE LASTCHILD OF OutputRoot DOMAIN('JSON') NAME 'JSON';
+		SET OutputRoot.JSON.Data.orderId = orderId;
+		SET OutputRoot.JSON.Data.status = newStatus;
+		SET OutputRoot.JSON.Data.previousStatus = oldStatus;
+		SET OutputRoot.JSON.Data.mqEventPublished = TRUE;
+		SET OutputRoot.JSON.Data.queue = 'ORDER.EVENTS.IN';
+		SET OutputRoot.JSON.Data.correlationId = corr;
+		SET OutputRoot.JSON.Data.updatedAt = updatedAt;
+		SET OutputRoot.Properties.MessageDomain = 'JSON';
+		SET OutputRoot.Properties.ContentType = 'application/json';
+		SET OutputRoot.HTTPResponseHeader."X-Correlation-Id" = corr;
+		SET OutputLocalEnvironment.Destination.HTTP.ReplyStatusCode = 200;
+
+		PROPAGATE TO TERMINAL 'out2' FINALIZE NONE DELETE NONE;
+
+		-- Both branches were propagated manually, so suppress the default output.
+		RETURN FALSE;
+	END;
+
+	CREATE PROCEDURE CopyMessageHeaders()
+	BEGIN
+		SET OutputRoot.Properties = InputRoot.Properties;
+	END;
+
+	CREATE PROCEDURE CopyEntireMessage()
+	BEGIN
+		SET OutputRoot = InputRoot;
+	END;
+
+END MODULE;

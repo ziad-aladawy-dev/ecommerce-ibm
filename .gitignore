@@ -4,6 +4,11 @@ build/
 
 # IBM ACE runtime / deployment output
 ace-runtime/
+ace-toolkit-workspace/
+# The repository root may be opened as an Eclipse project; its metadata is
+# local IDE state, unlike the .project files inside ace-workspace projects.
+/.project
+/.settings/
 
 # Agent session memory
 .agents/

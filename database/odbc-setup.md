@@ -1,45 +1,28 @@
-# ODBC setup
+# ACEHUBDB ODBC connection
 
-Target: 64-bit system DSN `ACEHUBDB` on `localhost,1433`, database `AceAppDB`.
-The ACE integration node runs as `LocalSystem`, so the DSN uses Windows integrated authentication.
+The local deployment uses an **interactive independent IntegrationServer** and a **64-bit user-scope DSN** named `ACEHUBDB`, pointing to SQL Server `localhost,1433`, database `AceAppDB`. It uses Windows integrated authentication. Run the server as the same user who creates this DSN; a service running as `LocalSystem` cannot see the user's DSN.
 
-## 1. Create the DSN
+In PowerShell under that user:
 
-Run in an elevated PowerShell or Command Prompt:
-
-```bat
-odbcconf configsysdsn "ODBC Driver 17 for SQL Server" "DSN=ACEHUBDB;SERVER=localhost,1433;DATABASE=AceAppDB;Trusted_Connection=Yes;Encrypt=Yes;TrustServerCertificate=Yes"
+```powershell
+Add-OdbcDsn -Name ACEHUBDB -DriverName 'ODBC Driver 17 for SQL Server' -Platform '64-bit' -DsnType User -SetPropertyValue @(
+  'SERVER=localhost,1433',
+  'DATABASE=AceAppDB',
+  'Trusted_Connection=Yes',
+  'Encrypt=Yes',
+  'TrustServerCertificate=Yes'
+)
+Get-OdbcDsn -Name ACEHUBDB
 ```
 
-Verify:
+Verify database access with:
 
-```bat
-reg query "HKLM\Software\ODBC\ODBC.INI\ACEHUBDB"
+```powershell
+sqlcmd -S localhost,1433 -E -d AceAppDB -Q 'SELECT DB_NAME() AS DatabaseName, SUSER_SNAME() AS LoginName'
 ```
 
-## 2. Grant database access
+Grant that Windows login `db_datareader` and `db_datawriter` in `AceAppDB`; [03_ace_security.sql](03_ace_security.sql) also configures the optional `ace_user` and `LocalSystem` principals if applicable. Never put SQL credentials in the repository. If switching to SQL authentication, configure the DSN and ACE credentials outside version control and restart the integration server.
 
-The Windows login `NT AUTHORITY\SYSTEM` must exist as a database user with read/write rights.
-Run `03_ace_security.sql` as a sysadmin.
+## Managed `OrderHubNode/HUBServer`
 
-## 3. Test
-
-```bat
-sqlcmd -D -S ACEHUBDB -Q "SELECT DB_NAME() AS db, SUSER_SNAME() AS login;"
-```
-
-If `sqlcmd` does not support `-D` on your build, use:
-
-```bat
-sqlcmd -S localhost,1433 -E -d AceAppDB -Q "SELECT DB_NAME() AS db, SUSER_SNAME() AS login;"
-```
-
-## Fallback
-
-If Windows integrated authentication is not acceptable, create the DSN with SQL authentication instead:
-
-```bat
-odbcconf configsysdsn "ODBC Driver 17 for SQL Server" "DSN=ACEHUBDB;SERVER=localhost,1433;DATABASE=AceAppDB;UID=ace_user;PWD=<password>;Encrypt=Yes;TrustServerCertificate=Yes"
-```
-
-The password is then stored in the DSN. The project itself never contains it.
+The managed node runs as `LocalSystem`, not the interactive user. From an **elevated** PowerShell run `.\scripts\setup-managed-node.ps1` at the repository root. It creates a separate **system-scope** 64-bit `ACEHUBDB` DSN with the same SQL Server connection details, then creates the managed node. The existing user DSN and independent server are left intact. Verify `NT AUTHORITY\SYSTEM` has read/write access in `AceAppDB` using `03_ace_security.sql`; SQL access for the interactive user alone does not grant service access.

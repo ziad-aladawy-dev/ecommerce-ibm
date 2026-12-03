@@ -1,7 +1,7 @@
-# Angular Frontend
+# ACE Integration Workbench
 
-Planned contents: standalone Angular application, Signals, `HttpClient`, Reactive Forms, `proxy.conf.json` forwarding `/api` to the ACE integration server.
+Standalone Angular 22.3.0 frontend with Signals, `HttpClient`, Reactive Forms, status monitoring, payload presets, form/raw editors, syntax-highlighted response inspection, and an auto-refreshing audit/error feed.
 
-Angular CLI is not installed globally. Create the app with `npx @angular/cli@22.3.0 new ...` or install the CLI globally first.
+Run `npm ci` and `npm start`, then open `http://localhost:4200/`. The Angular development server proxies `/api` to ACE port 7800 via `proxy.conf.json`. The API BASE control can target a different ACE base URL. Start ACE first using `..\scripts\start-server.ps1` from the repository root.
 
-Not scaffolded yet. Scaffolding starts in Phase 4.
+Run `npm run build` for a production bundle and `npm test -- --watch=false` for component tests. See [the project guide](../README.md) for architecture, endpoint descriptions, and a presentation walkthrough.

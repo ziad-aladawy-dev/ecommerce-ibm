@@ -1,0 +1,108 @@
+CREATE COMPUTE MODULE getOrders_Compute
+
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		DECLARE corr CHARACTER COALESCE(Environment.Variables.CorrelationId, UUIDASCHAR);
+
+		-- REST path/query parameters are visible in the local environment. The
+		-- fallbacks keep the operation usable from plain HTTP flows as well.
+		DECLARE statusFilter CHARACTER TRIM(COALESCE(
+			InputLocalEnvironment.REST.Input.Parameters.status,
+			InputLocalEnvironment.REST.Input.QueryString.status,
+			InputLocalEnvironment.HTTP.Input.QueryString.status,
+			''));
+		DECLARE tierFilter CHARACTER UPPER(TRIM(COALESCE(
+			InputLocalEnvironment.REST.Input.Parameters.tier,
+			InputLocalEnvironment.REST.Input.QueryString.tier,
+			InputLocalEnvironment.HTTP.Input.QueryString.tier,
+			'')));
+		DECLARE limitText CHARACTER COALESCE(
+			InputLocalEnvironment.REST.Input.Parameters.limit,
+			InputLocalEnvironment.REST.Input.QueryString.limit,
+			InputLocalEnvironment.HTTP.Input.QueryString.limit,
+			'50');
+		DECLARE minText CHARACTER COALESCE(
+			InputLocalEnvironment.REST.Input.Parameters.minAmount,
+			InputLocalEnvironment.REST.Input.QueryString.minAmount,
+			InputLocalEnvironment.HTTP.Input.QueryString.minAmount,
+			'-1');
+		DECLARE limitValue INTEGER CAST(limitText AS INTEGER);
+		DECLARE minAmount DECIMAL CAST(minText AS DECIMAL);
+
+		IF limitValue < 1 OR limitValue > 500 THEN
+			SET limitValue = 50;
+		END IF;
+		IF minAmount < 0 THEN
+			SET minAmount = -1;
+		END IF;
+		IF UPPER(statusFilter) = 'ALL' THEN
+			SET statusFilter = '';
+		END IF;
+		IF tierFilter = 'ALL' THEN
+			SET tierFilter = '';
+		END IF;
+
+		-- Parameterized PASSTHRU keeps filter values out of the SQL text. A
+		-- sentinel value (empty string or -1) disables each optional filter.
+		SET Environment.Variables.Query.Orders.Row[] = PASSTHRU(
+			'SELECT TOP (?) OrderId AS orderId, CustomerId AS customerId,
+				CustomerName AS customerName, CustomerEmail AS customerEmail,
+				Tier AS tier, Status AS status, Currency AS currency,
+				Subtotal AS subtotal, Tax AS tax, Total AS total,
+				FraudScore AS fraudScore, IsExpress AS isExpress,
+				CorrelationId AS correlationId, CreatedAt AS createdAt
+			FROM dbo.Orders
+			WHERE (CAST(? AS NVARCHAR(30)) = '''' OR Status = ?)
+			  AND (CAST(? AS NVARCHAR(20)) = '''' OR Tier = ?)
+			  AND (? < 0 OR Total >= ?)
+			ORDER BY CreatedAt DESC'
+			TO Database.ACEHUBDB
+			VALUES(limitValue, statusFilter, statusFilter, tierFilter, tierFilter, minAmount, minAmount));
+
+		CREATE LASTCHILD OF OutputRoot DOMAIN('JSON') NAME 'JSON';
+		CREATE FIELD OutputRoot.JSON.Data.orders IDENTITY(JSON.Array);
+
+		DECLARE rowIndex INTEGER 0;
+		FOR rowRef AS Environment.Variables.Query.Orders.Row[] DO
+			SET rowIndex = rowIndex + 1;
+			SET OutputRoot.JSON.Data.orders.Order[rowIndex].orderId = rowRef.orderId;
+			SET OutputRoot.JSON.Data.orders.Order[rowIndex].customerId = rowRef.customerId;
+			SET OutputRoot.JSON.Data.orders.Order[rowIndex].customerName = rowRef.customerName;
+			SET OutputRoot.JSON.Data.orders.Order[rowIndex].customerEmail = rowRef.customerEmail;
+			SET OutputRoot.JSON.Data.orders.Order[rowIndex].tier = rowRef.tier;
+			SET OutputRoot.JSON.Data.orders.Order[rowIndex].status = rowRef.status;
+			SET OutputRoot.JSON.Data.orders.Order[rowIndex].currency = rowRef.currency;
+			SET OutputRoot.JSON.Data.orders.Order[rowIndex].subtotal = rowRef.subtotal;
+			SET OutputRoot.JSON.Data.orders.Order[rowIndex].tax = rowRef.tax;
+			SET OutputRoot.JSON.Data.orders.Order[rowIndex].total = rowRef.total;
+			SET OutputRoot.JSON.Data.orders.Order[rowIndex].fraudScore = rowRef.fraudScore;
+			SET OutputRoot.JSON.Data.orders.Order[rowIndex].isExpress = rowRef.isExpress;
+			SET OutputRoot.JSON.Data.orders.Order[rowIndex].correlationId = rowRef.correlationId;
+			SET OutputRoot.JSON.Data.orders.Order[rowIndex].createdAt =
+				CAST(rowRef.createdAt AS CHARACTER FORMAT 'yyyy-MM-dd''T''HH:mm:ss.SSS');
+		END FOR;
+
+		SET OutputRoot.JSON.Data.count = rowIndex;
+		SET OutputRoot.JSON.Data.filters.status = statusFilter;
+		SET OutputRoot.JSON.Data.filters.tier = tierFilter;
+		SET OutputRoot.JSON.Data.filters.minAmount = minAmount;
+		SET OutputRoot.JSON.Data.filters.limit = limitValue;
+
+		SET OutputRoot.Properties.MessageDomain = 'JSON';
+		SET OutputRoot.Properties.ContentType = 'application/json';
+		SET OutputRoot.HTTPResponseHeader."X-Correlation-Id" = corr;
+		SET Environment.Variables.CorrelationId = corr;
+		RETURN TRUE;
+	END;
+
+	CREATE PROCEDURE CopyMessageHeaders()
+	BEGIN
+		SET OutputRoot.Properties = InputRoot.Properties;
+	END;
+
+	CREATE PROCEDURE CopyEntireMessage()
+	BEGIN
+		SET OutputRoot = InputRoot;
+	END;
+
+END MODULE;

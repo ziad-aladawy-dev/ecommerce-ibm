@@ -1,0 +1,8 @@
+* Dedicated Order & Payment Hub queue manager: OrderHubQM.
+* Apply only to an empty OrderHubQM; setup-orderhub-mq.ps1 checks for existing objects.
+* No REPLACE: never reset existing queue definitions or disturb retained messages.
+DEFINE QLOCAL('ORDER.EVENTS.IN') DESCR('Order status change events') MAXDEPTH(50000) MAXMSGL(4194304) DEFPSIST(YES)
+DEFINE QLOCAL('ORDER.AUDIT.Q') DESCR('Order audit and inventory reply archive') MAXDEPTH(50000) MAXMSGL(4194304) DEFPSIST(YES)
+DEFINE QLOCAL('ORDER.DLQ') DESCR('Order hub dead-letter queue') MAXDEPTH(50000) MAXMSGL(4194304) DEFPSIST(YES)
+DEFINE QALIAS('ORDER.EVENTS.ALIAS') TARGQ('ORDER.EVENTS.IN') DESCR('Order event alias for local tests')
+ALTER QMGR DEADQ('ORDER.DLQ')

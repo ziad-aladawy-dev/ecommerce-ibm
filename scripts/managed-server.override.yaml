@@ -1,0 +1,14 @@
+serverConfVersion: 1
+defaultQueueManager: 'OrderHubQM'
+
+RestAdminListener:
+  port: 7611
+
+ResourceManagers:
+  HTTPConnector:
+    ListenerPort: 7801
+    CORSEnabled: true
+    CORSAllowOrigins: '*'
+    CORSExposeHeaders: 'X-Correlation-Id,Content-Type'
+    CORSAllowMethods: 'GET,HEAD,POST,PUT,PATCH,DELETE,OPTIONS'
+    CORSAllowHeaders: 'Accept,Content-Type,Authorization,X-Correlation-Id'

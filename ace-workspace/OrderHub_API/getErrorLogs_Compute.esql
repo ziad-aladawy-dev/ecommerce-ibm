@@ -1,0 +1,68 @@
+CREATE COMPUTE MODULE getErrorLogs_Compute
+
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		DECLARE corr CHARACTER COALESCE(
+			InputRoot.HTTPRequestHeader."X-Correlation-Id",
+			Environment.Variables.CorrelationId,
+			UUIDASCHAR);
+
+		DECLARE limitText CHARACTER COALESCE(
+			InputLocalEnvironment.REST.Input.Parameters.limit,
+			InputLocalEnvironment.REST.Input.QueryString.limit,
+			InputLocalEnvironment.HTTP.Input.QueryString.limit,
+			'50');
+		DECLARE limitValue INTEGER CAST(limitText AS INTEGER);
+		IF limitValue < 1 OR limitValue > 200 THEN
+			SET limitValue = 50;
+		END IF;
+
+		SET Environment.Variables.Query.Error.Row[] = PASSTHRU(
+			'SELECT TOP (?) ErrorId AS errorId, CorrelationId AS correlationId,
+				ErrorCode AS errorCode, Message AS message, Severity AS severity,
+				FailedNode AS failedNode, HttpStatus AS httpStatus,
+				CreatedAt AS createdAt
+			FROM dbo.ErrorLogs
+			ORDER BY CreatedAt DESC'
+			TO Database.ACEHUBDB
+			VALUES(limitValue));
+
+		CREATE LASTCHILD OF OutputRoot DOMAIN('JSON') NAME 'JSON';
+		CREATE FIELD OutputRoot.JSON.Data.entries IDENTITY(JSON.Array);
+
+		DECLARE rowIndex INTEGER 0;
+		FOR rowRef AS Environment.Variables.Query.Error.Row[] DO
+			SET rowIndex = rowIndex + 1;
+			SET OutputRoot.JSON.Data.entries.Entry[rowIndex].errorId = rowRef.errorId;
+			SET OutputRoot.JSON.Data.entries.Entry[rowIndex].correlationId = rowRef.correlationId;
+			SET OutputRoot.JSON.Data.entries.Entry[rowIndex].errorCode = rowRef.errorCode;
+			SET OutputRoot.JSON.Data.entries.Entry[rowIndex].message = rowRef.message;
+			SET OutputRoot.JSON.Data.entries.Entry[rowIndex].severity = rowRef.severity;
+			SET OutputRoot.JSON.Data.entries.Entry[rowIndex].failedNode = rowRef.failedNode;
+			SET OutputRoot.JSON.Data.entries.Entry[rowIndex].httpStatus = rowRef.httpStatus;
+			SET OutputRoot.JSON.Data.entries.Entry[rowIndex].createdAt =
+				CAST(rowRef.createdAt AS CHARACTER FORMAT 'yyyy-MM-dd''T''HH:mm:ss.SSS');
+		END FOR;
+
+		SET OutputRoot.JSON.Data.count = rowIndex;
+		SET OutputRoot.JSON.Data.limit = limitValue;
+		SET OutputRoot.Properties.MessageDomain = 'JSON';
+		SET OutputRoot.Properties.ContentType = 'application/json';
+		SET OutputRoot.HTTPResponseHeader."X-Correlation-Id" = corr;
+		SET OutputLocalEnvironment.Destination.HTTP.ReplyStatusCode = 200;
+		SET Environment.Variables.CorrelationId = corr;
+
+		RETURN TRUE;
+	END;
+
+	CREATE PROCEDURE CopyMessageHeaders()
+	BEGIN
+		SET OutputRoot.Properties = InputRoot.Properties;
+	END;
+
+	CREATE PROCEDURE CopyEntireMessage()
+	BEGIN
+		SET OutputRoot = InputRoot;
+	END;
+
+END MODULE;

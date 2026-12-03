@@ -1,0 +1,5 @@
+nodeConfVersion: 1
+defaultQueueManager: 'OrderHubQM'
+
+RestAdminListener:
+  port: 7610

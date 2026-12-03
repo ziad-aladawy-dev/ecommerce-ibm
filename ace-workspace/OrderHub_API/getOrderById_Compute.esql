@@ -1,0 +1,101 @@
+CREATE COMPUTE MODULE getOrderById_Compute
+
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		DECLARE corr CHARACTER COALESCE(
+			InputRoot.HTTPRequestHeader."X-Correlation-Id",
+			Environment.Variables.CorrelationId,
+			UUIDASCHAR);
+
+		-- REST path parameters are exposed through the REST local environment.
+		-- The query-string fallbacks make the same module usable from a plain HTTP flow.
+		DECLARE orderId CHARACTER TRIM(COALESCE(
+			InputLocalEnvironment.REST.Input.Parameters.orderId,
+			InputLocalEnvironment.REST.Input.QueryString.orderId,
+			InputLocalEnvironment.HTTP.Input.QueryString.orderId,
+			''));
+
+		IF orderId = '' THEN
+			THROW USER EXCEPTION CATALOG 'com.ibm.etools.mft.eb' MESSAGE 2951
+				VALUES('VALIDATION: orderId path parameter is required');
+		END IF;
+
+		-- A parameterized PASSTHRU statement keeps user input out of the SQL text.
+		SET Environment.Variables.Query.Order.Row[] = PASSTHRU(
+			'SELECT OrderId AS orderId, CustomerId AS customerId,
+				CustomerName AS customerName, CustomerEmail AS customerEmail,
+				Tier AS tier, Status AS status, Currency AS currency,
+				Subtotal AS subtotal, Tax AS tax, Total AS total,
+				FraudScore AS fraudScore, IsExpress AS isExpress,
+				CorrelationId AS correlationId, CreatedAt AS createdAt
+			FROM dbo.Orders
+			WHERE OrderId = ?'
+			TO Database.ACEHUBDB
+			VALUES(orderId));
+
+		IF CARDINALITY(Environment.Variables.Query.Order.Row[]) = 0 THEN
+			THROW USER EXCEPTION CATALOG 'com.ibm.etools.mft.eb' MESSAGE 2951
+				VALUES('Order NOT FOUND: ' || orderId);
+		END IF;
+
+		SET Environment.Variables.Query.OrderItem.Row[] = PASSTHRU(
+			'SELECT Sku AS sku, ProductName AS productName,
+				Quantity AS quantity, UnitPrice AS unitPrice, LineTotal AS lineTotal
+			FROM dbo.OrderItems
+			WHERE OrderId = ?
+			ORDER BY ItemId'
+			TO Database.ACEHUBDB
+			VALUES(orderId));
+
+		CREATE LASTCHILD OF OutputRoot DOMAIN('JSON') NAME 'JSON';
+
+		DECLARE orderRow REFERENCE TO Environment.Variables.Query.Order.Row[1];
+		SET OutputRoot.JSON.Data.orderId = orderRow.orderId;
+		SET OutputRoot.JSON.Data.customerId = orderRow.customerId;
+		SET OutputRoot.JSON.Data.customerName = orderRow.customerName;
+		SET OutputRoot.JSON.Data.customerEmail = orderRow.customerEmail;
+		SET OutputRoot.JSON.Data.tier = orderRow.tier;
+		SET OutputRoot.JSON.Data.status = orderRow.status;
+		SET OutputRoot.JSON.Data.currency = orderRow.currency;
+		SET OutputRoot.JSON.Data.subtotal = orderRow.subtotal;
+		SET OutputRoot.JSON.Data.tax = orderRow.tax;
+		SET OutputRoot.JSON.Data.total = orderRow.total;
+		SET OutputRoot.JSON.Data.fraudScore = orderRow.fraudScore;
+		SET OutputRoot.JSON.Data.isExpress = orderRow.isExpress;
+		SET OutputRoot.JSON.Data.correlationId = orderRow.correlationId;
+		SET OutputRoot.JSON.Data.createdAt =
+			CAST(orderRow.createdAt AS CHARACTER FORMAT 'yyyy-MM-dd''T''HH:mm:ss.SSS');
+
+		-- Build the repeating array explicitly so a single-row result is still a JSON array.
+		CREATE FIELD OutputRoot.JSON.Data.items IDENTITY(JSON.Array);
+		DECLARE itemIndex INTEGER 0;
+		FOR itemRow AS Environment.Variables.Query.OrderItem.Row[] DO
+			SET itemIndex = itemIndex + 1;
+			SET OutputRoot.JSON.Data.items.Item[itemIndex].sku = itemRow.sku;
+			SET OutputRoot.JSON.Data.items.Item[itemIndex].productName = itemRow.productName;
+			SET OutputRoot.JSON.Data.items.Item[itemIndex].quantity = itemRow.quantity;
+			SET OutputRoot.JSON.Data.items.Item[itemIndex].unitPrice = itemRow.unitPrice;
+			SET OutputRoot.JSON.Data.items.Item[itemIndex].lineTotal = itemRow.lineTotal;
+		END FOR;
+
+		SET OutputRoot.JSON.Data.itemCount = itemIndex;
+		SET OutputRoot.Properties.MessageDomain = 'JSON';
+		SET OutputRoot.Properties.ContentType = 'application/json';
+		SET OutputRoot.HTTPResponseHeader."X-Correlation-Id" = corr;
+		SET OutputLocalEnvironment.Destination.HTTP.ReplyStatusCode = 200;
+		SET Environment.Variables.CorrelationId = corr;
+
+		RETURN TRUE;
+	END;
+
+	CREATE PROCEDURE CopyMessageHeaders()
+	BEGIN
+		SET OutputRoot.Properties = InputRoot.Properties;
+	END;
+
+	CREATE PROCEDURE CopyEntireMessage()
+	BEGIN
+		SET OutputRoot = InputRoot;
+	END;
+
+END MODULE;

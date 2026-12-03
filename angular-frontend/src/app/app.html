@@ -1,0 +1,290 @@
+<div class="shell">
+  <aside class="sidebar" [class.sidebar-open]="sidebarOpen()">
+    <div class="brand">
+      <div class="brand-mark"><span>◆</span></div>
+      <div class="brand-copy"><strong>ACE<span>hub</span></strong><small>INTEGRATION WORKBENCH</small></div>
+    </div>
+    <div class="workspace-label">WORKSPACE <span class="workspace-dot"></span></div>
+    <nav aria-label="Integration patterns">
+      @for (panel of panels; track panel.id) {
+        @if ($first || panels[$index - 1].section !== panel.section) {
+          <div class="nav-group">{{ panel.section }}</div>
+        }
+        <button type="button" class="nav-link" [class.active]="activeId() === panel.id"
+          (click)="selectPanel(panel.id)">
+          <span class="nav-icon">{{ panel.icon }}</span>
+          <span>{{ panel.label }}</span>
+          @if (activeId() === panel.id) { <span class="nav-active-mark"></span> }
+        </button>
+      }
+    </nav>
+    <div class="sidebar-bottom">
+      <div class="sidebar-divider"></div>
+      <div class="server-mini"><span class="pulse-dot" [class.offline]="!isOnline()"></span>
+        <div><strong>HUBServer</strong><small>IBM ACE v12.0.3.0</small></div>
+        <span class="server-mini-status">{{ isOnline() ? 'LIVE' : 'OFF' }}</span>
+      </div>
+      <div class="sidebar-footer">ENTERPRISE ORDER & PAYMENT HUB <span>v1.0</span></div>
+    </div>
+  </aside>
+
+  @if (sidebarOpen()) { <button class="mobile-backdrop" type="button" aria-label="Close menu" (click)="sidebarOpen.set(false)"></button> }
+
+  <div class="main-shell">
+    <header class="topbar">
+      <div class="topbar-left">
+        <button class="mobile-menu" type="button" aria-label="Open menu" (click)="sidebarOpen.set(true)">☰</button>
+        <span class="breadcrumb">WORKBENCH</span><span class="breadcrumb-separator">/</span>
+        <span class="breadcrumb-current">{{ activePanel().label }}</span>
+      </div>
+      <div class="topbar-right">
+        <form class="base-url-form" (ngSubmit)="saveBaseUrl()">
+          <label for="api-base">API BASE</label>
+          <input id="api-base" [formControl]="baseUrlField" aria-label="ACE API base URL" spellcheck="false"
+            title="Relative /api/v1 uses the Angular proxy; an absolute URL calls ACE directly" />
+          <button type="submit" title="Save API URL">↗</button>
+        </form>
+        <button type="button" class="health-pill" [class.health-offline]="!isOnline()" (click)="refreshAll()"
+          title="Refresh health and activity">
+          <span class="pulse-dot" [class.offline]="!isOnline()"></span>
+          ACE {{ isOnline() ? 'CONNECTED' : 'DISCONNECTED' }}
+          <span class="refresh-glyph">↻</span>
+        </button>
+        <span class="topbar-avatar">AH</span>
+      </div>
+    </header>
+
+    <main>
+      <div class="page-content">
+        <div class="page-intro">
+          <div class="eyebrow"><span class="eyebrow-line"></span>{{ activePanel().eyebrow }}</div>
+          <div class="title-row">
+            <div>
+              <h1>{{ activePanel().title }}<span class="title-period">.</span></h1>
+              <p class="page-description">{{ activePanel().summary }}</p>
+            </div>
+            <div class="title-symbol" aria-hidden="true">{{ activePanel().icon }}</div>
+          </div>
+        </div>
+        <form class="mobile-base-url" (ngSubmit)="saveBaseUrl()">
+          <label for="mobile-api-base">ACE API URL</label>
+          <input id="mobile-api-base" [formControl]="baseUrlField" aria-label="ACE API base URL" spellcheck="false" />
+          <button type="submit">SAVE</button>
+        </form>
+
+        <div class="stats-grid">
+          <div class="stat-card"><span class="stat-label">SERVER STATUS</span>
+            <div class="stat-main"><span class="status-orb" [class.offline]="!isOnline()"></span>
+              {{ isOnline() ? 'Operational' : 'Unavailable' }}</div>
+            <div class="stat-footer">HUBServer <span>→</span> :7800</div>
+          </div>
+          <div class="stat-card"><span class="stat-label">ACTIVE ARTIFACTS</span>
+            <div class="stat-main">{{ isOnline() ? '03' : '—' }}<span class="stat-muted">/ 03</span></div>
+            <div class="stat-footer">Library · Engine · REST API</div>
+          </div>
+          <div class="stat-card"><span class="stat-label">AUDIT EVENTS</span>
+            <div class="stat-main">{{ auditCount() | number }}</div>
+            <div class="stat-footer">Latest 25 records <span>↗</span></div>
+          </div>
+          <div class="stat-card"><span class="stat-label">ERROR EVENTS</span>
+            <div class="stat-main">{{ errorCount() | number }}</div>
+            <div class="stat-footer">Captured exceptions <span>↗</span></div>
+          </div>
+        </div>
+
+        <div class="section-heading">
+          <div><span class="section-index">01</span><h2>Endpoint workspace</h2></div>
+          <span class="section-aside">INTERACTIVE TEST BENCH <span class="aside-star">✳</span></span>
+        </div>
+
+        <div class="workspace-grid">
+          <div class="workspace-primary">
+            <section class="panel-card endpoint-card">
+              <div class="card-header">
+                <div><span class="card-overline">TARGET ENDPOINT</span>
+                  <div class="endpoint-line"><span class="method-badge" [class.method-get]="activePanel().method === 'GET'"
+                    [class.method-put]="activePanel().method === 'PUT'">{{ activePanel().method }}</span>
+                    <code>/api/v1{{ activePanel().route }}</code>
+                  </div>
+                </div>
+                <span class="card-top-icon">↗</span>
+              </div>
+              <div class="architecture">
+                <div class="architecture-title"><span>◈</span> ACE MESSAGE FLOW <span class="architecture-count">{{ activePanel().nodes.length }} NODES</span></div>
+                <div class="node-strip">
+                  @for (node of activePanel().nodes; track $index) {
+                    <span class="node-chip">{{ node }}</span>
+                    @if (!$last) { <span class="node-arrow">→</span> }
+                  }
+                </div>
+                <div class="techniques">
+                  <span class="techniques-label">ESQL</span>
+                  @for (technique of activePanel().techniques; track technique) {
+                    <span class="technique-chip">{{ technique }}</span>
+                  }
+                </div>
+              </div>
+            </section>
+
+            <section class="panel-card request-card">
+              <div class="card-header request-header"><div><span class="card-overline">COMPOSE REQUEST</span>
+                <h3>Request builder</h3></div>
+                <span class="request-step">STEP 01 / 02</span>
+              </div>
+              <div class="preset-row">
+                <span class="preset-label">QUICK PRESETS</span>
+                <button type="button" [class.selected]="preset() === 'happy'" (click)="applyPreset('happy')">Happy path</button>
+                <button type="button" [class.selected]="preset() === 'vip'" (click)="applyPreset('vip')">VIP / Express</button>
+                <button type="button" [class.selected]="preset() === 'edge'" (click)="applyPreset('edge')">Edge case</button>
+                <button type="button" [class.selected]="preset() === 'invalid'" (click)="applyPreset('invalid')">Invalid payload</button>
+              </div>
+              <form [formGroup]="form" (ngSubmit)="run()">
+                @if (activeId() !== 'monitor') {
+                  <div class="mode-switch"><span>REQUEST PAYLOAD</span>
+                    <div class="segmented">
+                      <button type="button" [class.on]="!rawMode()" (click)="rawMode.set(false)">Form</button>
+                      <button type="button" [class.on]="rawMode()" (click)="syncRaw(); rawMode.set(true)">Raw payload</button>
+                    </div>
+                  </div>
+                }
+
+                @if ((activeId() === 'orchestrate' || activeId() === 'status' || activeId() === 'explorer') && !rawMode()) {
+                  <div class="input-grid">
+                    <label class="field"><span>ORDER ID <em>REQUIRED</em></span>
+                      <input formControlName="orderId" placeholder="ORD-10001" spellcheck="false" /></label>
+                  </div>
+                }
+                @if (activeId() === 'intake' && !rawMode()) {
+                  <div class="input-grid two">
+                    <label class="field"><span>CUSTOMER ID</span><input formControlName="customerId" placeholder="CUST-001" /></label>
+                    <label class="field"><span>CUSTOMER NAME</span><input formControlName="customerName" placeholder="Alex Morgan" /></label>
+                    <label class="field"><span>PRIORITY TIER</span><select formControlName="tier">
+                      <option>STANDARD</option><option>VIP</option><option>EXPRESS</option></select></label>
+                    <label class="field"><span>PRODUCT SKU</span><input formControlName="sku" placeholder="LAPTOP-PRO" /></label>
+                    <label class="field"><span>QUANTITY</span><input type="number" formControlName="quantity" /></label>
+                    <label class="field"><span>UNIT PRICE · USD</span><input type="number" step="0.01" formControlName="unitPrice" /></label>
+                  </div>
+                }
+                @if (activeId() === 'explorer' && !rawMode()) {
+                  <div class="input-grid two filters-grid">
+                    <label class="field"><span>STATUS FILTER</span><select formControlName="statusFilter">
+                      <option value="">All statuses</option><option>RECEIVED</option><option>PROCESSING</option>
+                      <option>SHIPPED</option><option>DELIVERED</option><option>CANCELLED</option></select></label>
+                    <label class="field"><span>TIER FILTER</span><select formControlName="tierFilter">
+                      <option value="">All tiers</option><option>STANDARD</option><option>VIP</option><option>EXPRESS</option></select></label>
+                    <label class="field"><span>MINIMUM AMOUNT</span><input type="number" formControlName="minAmount" placeholder="No minimum" /></label>
+                    <label class="field"><span>RESULT LIMIT</span><input type="number" formControlName="limit" /></label>
+                    <div class="form-hint wide">Use the <strong>Edge case</strong> preset to fetch one order by the Order ID above.</div>
+                  </div>
+                }
+                @if (activeId() === 'status' && !rawMode()) {
+                  <div class="input-grid two">
+                    <label class="field"><span>NEW STATUS</span><select formControlName="status">
+                      <option>RECEIVED</option><option>PROCESSING</option><option>SHIPPED</option>
+                      <option>DELIVERED</option><option>CANCELLED</option><option>NOT_A_STATUS</option></select></label>
+                    <label class="field"><span>COMMENT</span><input formControlName="comment" /></label>
+                  </div>
+                }
+                @if (activeId() === 'errors' && !rawMode()) {
+                  <div class="input-grid">
+                    <label class="field"><span>ERROR TYPE</span><select formControlName="errorType">
+                      <option>VALIDATION_ERROR</option><option>BUSINESS_RULE_EXCEPTION</option>
+                      <option>DB_FAILURE</option><option>UNHANDLED_FAULT</option></select></label>
+                    <div class="form-hint">Each fault is caught, logged to SQL Server and returned as a standardized JSON error.</div>
+                  </div>
+                }
+                @if (activeId() === 'batch' || activeId() === 'transform' || rawMode()) {
+                  <label class="field editor-label"><span>{{ activeId() === 'batch' ? 'CSV INPUT' : activeId() === 'transform' ? 'XML INPUT' : 'RAW REQUEST BODY' }}</span>
+                    <textarea formControlName="body" spellcheck="false" rows="11"></textarea>
+                  </label>
+                }
+                @if (activeId() === 'orchestrate' && !rawMode()) {
+                  <div class="info-callout"><span>◎</span><div><strong>Two-stage fulfillment</strong>
+                    <p>Pricing returns immediately. Inventory reservation completes in the background — see the activity drawer for the correlated reply.</p></div></div>
+                }
+                @if (activeId() === 'monitor') {
+                  <div class="input-grid"><label class="field"><span>RESULT LIMIT</span><input type="number" formControlName="limit" /></label></div>
+                }
+                <div class="request-actions">
+                  <span class="request-note"><span class="request-note-dot"></span> Routed through local ACE integration server</span>
+                  <button class="send-button" type="submit" [disabled]="busy()">
+                    {{ busy() ? 'SENDING...' : 'SEND REQUEST' }} <span>{{ busy() ? '◌' : '↗' }}</span>
+                  </button>
+                </div>
+              </form>
+            </section>
+
+            <section class="panel-card response-card">
+              <div class="card-header response-header"><div><span class="card-overline">EXECUTION RESULT</span>
+                <h3>Response inspector</h3></div>
+                <span class="request-step">STEP 02 / 02</span>
+              </div>
+              @if (response(); as result) {
+                <div class="response-meta">
+                  <span class="response-status" [class.success]="result.status >= 200 && result.status < 300"
+                    [class.failure]="result.status >= 400">{{ result.status }} {{ result.ok ? 'SUCCESS' : 'ERROR' }}</span>
+                  <span><span class="meta-label">TIME</span> {{ result.elapsedMs }} ms</span>
+                  <span><span class="meta-label">CORRELATION</span>
+                    {{ result.headers['x-correlation-id'] || result.headers['X-Correlation-Id'] || 'See response body' }}</span>
+                </div>
+                <div class="response-route">{{ requestLabel() }}</div>
+                <div class="code-toolbar"><span>JSON RESPONSE</span>
+                  <button type="button" (click)="copyResponse()">COPY ↗</button></div>
+                <pre class="code-block"><code>@for (token of responseTokens(); track $index) {<span [class]="'token-' + token.kind">{{ token.text }}</span>}</code></pre>
+                <details class="headers-details"><summary>RESPONSE HEADERS <span>↗</span></summary>
+                  <div class="headers-grid">
+                    @for (header of result.headers | keyvalue; track header.key) {
+                      <span>{{ header.key }}</span><code>{{ header.value }}</code>
+                    }
+                  </div>
+                </details>
+              } @else {
+                <div class="empty-response"><span class="empty-glyph">⌁</span>
+                  <strong>Ready when you are.</strong>
+                  <p>Configure a request above, then send it to inspect the live ACE response.</p>
+                  <span class="empty-line"></span>
+                </div>
+              }
+            </section>
+          </div>
+
+          <aside class="activity-panel" [class.activity-collapsed]="!activityOpen()">
+            <div class="activity-header">
+              <div><span class="card-overline">LIVE OBSERVABILITY</span><h3>Activity feed <span class="live-indicator"></span></h3></div>
+              <button type="button" class="icon-button" (click)="activityOpen.set(!activityOpen())"
+                [attr.aria-label]="activityOpen() ? 'Collapse activity' : 'Expand activity'">{{ activityOpen() ? '−' : '+' }}</button>
+            </div>
+            @if (activityOpen()) {
+              <div class="activity-tabs">
+                <button type="button" [class.active]="activityTab() === 'audit'" (click)="activityTab.set('audit')">AUDIT <span>{{ auditCount() }}</span></button>
+                <button type="button" [class.active]="activityTab() === 'errors'" (click)="activityTab.set('errors')">ERRORS <span>{{ errorCount() }}</span></button>
+              </div>
+              <div class="activity-list">
+                @for (entry of activityTab() === 'audit' ? audit() : errors(); track entry.auditId || entry.errorId) {
+                  <article class="activity-entry">
+                    <div class="timeline-marker" [class.timeline-error]="activityTab() === 'errors'"></div>
+                    <div class="activity-content"><div class="activity-entry-top">
+                      <strong>{{ activityTab() === 'audit' ? entry.action : entry.errorCode }}</strong>
+                      <span>{{ entry.createdAt | date:'HH:mm:ss' }}</span></div>
+                      <span class="activity-flow">{{ activityTab() === 'audit' ? entry.flowName : entry.failedNode || 'ErrorHandler' }}</span>
+                      <p>{{ activityTab() === 'audit' ? entry.payloadSummary : entry.message }}</p>
+                      <span class="activity-correlation">↳ {{ entry.correlationId }}</span>
+                    </div>
+                  </article>
+                } @empty {
+                  <div class="activity-empty">No {{ activityTab() }} events yet. Run a request to populate the feed.</div>
+                }
+              </div>
+              <div class="activity-footer"><span class="pulse-dot" [class.offline]="!isOnline()"></span>
+                AUTO-REFRESH · 10s
+                <button type="button" (click)="refreshActivity()">REFRESH ↻</button>
+              </div>
+            }
+          </aside>
+        </div>
+        <footer class="page-footer"><span>IBM APP CONNECT ENTERPRISE <b>×</b> ANGULAR</span>
+          <span>BUILT FOR INTEGRATION · DESIGNED FOR CLARITY</span></footer>
+      </div>
+    </main>
+  </div>
+</div>

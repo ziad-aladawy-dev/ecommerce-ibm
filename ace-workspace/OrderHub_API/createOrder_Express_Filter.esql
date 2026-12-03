@@ -1,0 +1,9 @@
+CREATE FILTER MODULE createOrder_Express_Filter
+
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		-- The validation Compute sets this value before the Filter runs.
+		RETURN COALESCE(Environment.Variables.Order.IsExpress, FALSE);
+	END;
+
+END MODULE;

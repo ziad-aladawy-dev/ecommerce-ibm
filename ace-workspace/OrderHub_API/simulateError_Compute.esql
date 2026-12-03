@@ -1,0 +1,67 @@
+CREATE COMPUTE MODULE simulateError_Compute
+
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		DECLARE corr CHARACTER COALESCE(
+			InputRoot.HTTPRequestHeader."X-Correlation-Id",
+			Environment.Variables.CorrelationId,
+			UUIDASCHAR);
+		DECLARE errorType CHARACTER UPPER(TRIM(COALESCE(InputRoot.JSON.Data.errorType, '')));
+		DECLARE detail CHARACTER COALESCE(InputRoot.JSON.Data.message, 'Simulated failure');
+
+		SET Environment.Variables.CorrelationId = corr;
+		SET Environment.Variables.ErrorSimulation.Type = errorType;
+
+		-- Each branch deliberately raises a different family of exception. The
+		-- surrounding TryCatch sends every one to ErrorHandler.subflow.
+		CASE
+			WHEN errorType = 'VALIDATION_ERROR' THEN
+				THROW USER EXCEPTION CATALOG 'com.ibm.etools.mft.eb' MESSAGE 2951
+					VALUES('VALIDATION: ' || detail || ' (correlation ' || corr || ')');
+
+			WHEN errorType = 'BUSINESS_RULE_EXCEPTION' THEN
+				THROW USER EXCEPTION CATALOG 'com.ibm.etools.mft.eb' MESSAGE 2951
+					VALUES('BUSINESS RULE: ' || detail || ' (correlation ' || corr || ')');
+
+			WHEN errorType = 'DB_FAILURE' THEN
+				-- Force a real SQL failure, catch it locally with an EXIT HANDLER,
+				-- then rethrow it as a user exception so the shared ErrorHandler
+				-- records both SQLSTATE and the business-facing message.
+				BEGIN
+					DECLARE EXIT HANDLER FOR SQLSTATE LIKE '%'
+					BEGIN
+						SET Environment.Variables.ErrorSimulation.SqlState = SQLSTATE;
+						SET Environment.Variables.ErrorSimulation.SqlCode = SQLCODE;
+						SET Environment.Variables.ErrorSimulation.SqlText = SQLERRORTEXT;
+						THROW USER EXCEPTION CATALOG 'com.ibm.etools.mft.eb' MESSAGE 2951
+							VALUES('DB_FAILURE: ' || SQLERRORTEXT || ' SQLSTATE=' || SQLSTATE);
+					END;
+
+					SET Environment.Variables.ErrorSimulation.Row[] = PASSTHRU(
+						'SELECT 1 AS probe FROM dbo.TableThatDoesNotExist'
+						TO Database.ACEHUBDB);
+				END;
+
+			WHEN errorType = 'UNHANDLED_FAULT' THEN
+				THROW USER EXCEPTION CATALOG 'com.ibm.etools.mft.eb' MESSAGE 2951
+					VALUES('UNHANDLED_FAULT: ' || detail || ' (correlation ' || corr || ')');
+
+			ELSE
+				THROW USER EXCEPTION CATALOG 'com.ibm.etools.mft.eb' MESSAGE 2951
+					VALUES('VALIDATION: unsupported errorType "' || errorType || '"');
+		END CASE;
+
+		RETURN TRUE;
+	END;
+
+	CREATE PROCEDURE CopyMessageHeaders()
+	BEGIN
+		SET OutputRoot.Properties = InputRoot.Properties;
+	END;
+
+	CREATE PROCEDURE CopyEntireMessage()
+	BEGIN
+		SET OutputRoot = InputRoot;
+	END;
+
+END MODULE;

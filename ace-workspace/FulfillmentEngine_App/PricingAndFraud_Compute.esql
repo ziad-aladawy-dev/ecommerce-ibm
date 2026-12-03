@@ -10,12 +10,12 @@ CREATE COMPUTE MODULE PricingAndFraud_Compute
 
 		DECLARE orderRef REFERENCE TO InputRoot.JSON.Data;
 		DECLARE tier CHARACTER COALESCE(UPPER(orderRef.tier), 'STANDARD');
-		DECLARE itemCount INTEGER CARDINALITY(orderRef.items[]);
+		DECLARE itemCount INTEGER CARDINALITY(orderRef.items.Item[]);
 		DECLARE subtotal DECIMAL 0;
 		DECLARE lineTotal DECIMAL 0;
 
 		-- Walk the repeating JSON array with a reference and the FOR ... AS ... DO form.
-		FOR itemRef AS orderRef.items[] DO
+		FOR itemRef AS orderRef.items.Item[] DO
 			SET lineTotal = COALESCE(itemRef.quantity, 0) * COALESCE(itemRef.unitPrice, 0);
 			SET subtotal = subtotal + lineTotal;
 		END FOR;
@@ -38,10 +38,8 @@ CREATE COMPUTE MODULE PricingAndFraud_Compute
 				SET riskBand = 'LOW';
 		END CASE;
 
-		IF NOT EXISTS(OutputRoot.JSON.Data.pricing) THEN
-			CREATE FIELD OutputRoot.JSON.Data.pricing;
-		END IF;
-
+		-- A REFERENCE does not create its target: create the pricing block first.
+		CREATE FIELD OutputRoot.JSON.Data.pricing;
 		DECLARE pricing REFERENCE TO OutputRoot.JSON.Data.pricing;
 		SET pricing.subtotal = subtotal;
 		SET pricing.discountRate = discountRate;
@@ -60,6 +58,20 @@ CREATE COMPUTE MODULE PricingAndFraud_Compute
 		SET OutputRoot.Properties.ContentType = 'application/json';
 
 		RETURN TRUE;
+	END;
+
+	-- The Compute node skeleton normally supplies these helper procedures;
+	-- define them explicitly because these modules are hand-authored files.
+	CREATE PROCEDURE CopyMessageHeaders()
+	BEGIN
+		SET OutputRoot.Properties = InputRoot.Properties;
+		SET OutputRoot.MQMD = InputRoot.MQMD;
+		SET OutputRoot.MQRFH2 = InputRoot.MQRFH2;
+	END;
+
+	CREATE PROCEDURE CopyEntireMessage()
+	BEGIN
+		SET OutputRoot = InputRoot;
 	END;
 
 END MODULE;

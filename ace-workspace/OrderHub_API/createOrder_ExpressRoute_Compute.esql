@@ -1,0 +1,33 @@
+CREATE COMPUTE MODULE createOrder_ExpressRoute_Compute
+
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		CALL CopyEntireMessage();
+
+		-- The Filter true branch lands here. PROPAGATE TO LABEL is the explicit
+		-- hand-off to the EXPRESS_LABEL node; FINALIZE NONE and DELETE NONE keep
+		-- the message tree available to the label target.
+		SET Environment.Variables.Order.Route = 'EXPRESS';
+		SET Environment.Variables.Audit.CorrelationId = Environment.Variables.CorrelationId;
+		SET Environment.Variables.Audit.FlowName = 'createOrder';
+		SET Environment.Variables.Audit.Action = 'ROUTE_EXPRESS';
+		SET Environment.Variables.Audit.PayloadSummary =
+			'orderId=' || COALESCE(Environment.Variables.Order.OrderId, '?')
+			|| ' total=' || CAST(COALESCE(Environment.Variables.Order.Total, 0) AS CHARACTER);
+		SET Environment.Variables.Audit.Status = 'ROUTED';
+
+		PROPAGATE TO LABEL 'EXPRESS_LABEL' FINALIZE NONE DELETE NONE;
+		RETURN FALSE;
+	END;
+
+	CREATE PROCEDURE CopyMessageHeaders()
+	BEGIN
+		SET OutputRoot.Properties = InputRoot.Properties;
+	END;
+
+	CREATE PROCEDURE CopyEntireMessage()
+	BEGIN
+		SET OutputRoot = InputRoot;
+	END;
+
+END MODULE;

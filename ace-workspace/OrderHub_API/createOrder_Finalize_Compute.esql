@@ -1,0 +1,93 @@
+CREATE COMPUTE MODULE createOrder_Finalize_Compute
+
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		CALL CopyEntireMessage();
+
+		DECLARE corr CHARACTER COALESCE(Environment.Variables.Order.CorrelationId, UUIDASCHAR);
+		DECLARE orderId CHARACTER COALESCE(InputRoot.JSON.Data.orderId, 'UNKNOWN');
+		DECLARE customerId CHARACTER COALESCE(InputRoot.JSON.Data.customerId, '');
+		DECLARE customerName CHARACTER COALESCE(InputRoot.JSON.Data.customerName, '');
+		DECLARE customerEmail CHARACTER COALESCE(InputRoot.JSON.Data.customerEmail, '');
+		DECLARE tier CHARACTER COALESCE(InputRoot.JSON.Data.tier, 'STANDARD');
+		DECLARE currency CHARACTER COALESCE(InputRoot.JSON.Data.currency, 'USD');
+		DECLARE subtotal DECIMAL COALESCE(InputRoot.JSON.Data.subtotal, 0);
+		DECLARE tax DECIMAL COALESCE(InputRoot.JSON.Data.tax, 0);
+		DECLARE total DECIMAL COALESCE(InputRoot.JSON.Data.total, 0);
+		DECLARE fraudScore INTEGER COALESCE(InputRoot.JSON.Data.fraudScore, 0);
+		DECLARE isExpress BOOLEAN COALESCE(InputRoot.JSON.Data.isExpress, FALSE);
+		DECLARE route CHARACTER COALESCE(Environment.Variables.Order.Route, 'STANDARD');
+		DECLARE itemCount INTEGER 0;
+
+		-- Native INSERT statements participate in the Compute node's transaction.
+		-- If any item insert fails, the whole order and its lines are rolled back.
+		INSERT INTO Database.ACEHUBDB.dbo.Orders
+			(OrderId, CustomerId, CustomerName, CustomerEmail, Tier, Status, Currency,
+			 Subtotal, Tax, Total, FraudScore, IsExpress, CorrelationId, CreatedAt, UpdatedAt)
+		VALUES
+			(orderId, customerId, customerName, customerEmail, tier, 'RECEIVED', currency,
+			 subtotal, tax, total, fraudScore,
+			 CASE WHEN isExpress THEN 1 ELSE 0 END,
+			 corr, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+
+		FOR itemRef AS InputRoot.JSON.Data.items.Item[] DO
+			SET itemCount = itemCount + 1;
+			INSERT INTO Database.ACEHUBDB.dbo.OrderItems
+				(OrderId, Sku, ProductName, Quantity, UnitPrice, LineTotal)
+			VALUES
+				(orderId,
+				 COALESCE(itemRef.sku, 'UNKNOWN'),
+				 COALESCE(itemRef.productName, itemRef.sku, 'Unknown product'),
+				 COALESCE(itemRef.quantity, 0),
+				 COALESCE(itemRef.unitPrice, 0),
+				 ROUND(COALESCE(itemRef.quantity, 0) * COALESCE(itemRef.unitPrice, 0), 2));
+		END FOR;
+
+		SET Environment.Variables.Audit.CorrelationId = corr;
+		SET Environment.Variables.Audit.FlowName = 'createOrder';
+		SET Environment.Variables.Audit.Action = 'ORDER_CREATED';
+		SET Environment.Variables.Audit.PayloadSummary =
+			'orderId=' || orderId || ' route=' || route
+			|| ' items=' || CAST(itemCount AS CHARACTER)
+			|| ' total=' || CAST(total AS CHARACTER);
+		SET Environment.Variables.Audit.Status = 'OK';
+
+		-- Replace the validated request with the compact OrderResult response.
+		DELETE FIELD OutputRoot.JSON;
+		CREATE LASTCHILD OF OutputRoot DOMAIN('JSON') NAME 'JSON';
+		SET OutputRoot.JSON.Data.orderId = orderId;
+		SET OutputRoot.JSON.Data.status = 'RECEIVED';
+		SET OutputRoot.JSON.Data.route = route;
+		SET OutputRoot.JSON.Data.tier = tier;
+		SET OutputRoot.JSON.Data.currency = currency;
+		SET OutputRoot.JSON.Data.subtotal = subtotal;
+		SET OutputRoot.JSON.Data.tax = tax;
+		SET OutputRoot.JSON.Data.total = total;
+		SET OutputRoot.JSON.Data.fraudScore = fraudScore;
+		SET OutputRoot.JSON.Data.isExpress = isExpress;
+		SET OutputRoot.JSON.Data.correlationId = corr;
+		SET OutputRoot.JSON.Data.message = 'Order accepted and persisted';
+		SET OutputRoot.Properties.MessageDomain = 'JSON';
+		SET OutputRoot.Properties.ContentType = 'application/json';
+		SET OutputRoot.HTTPResponseHeader."X-Correlation-Id" = corr;
+		SET OutputLocalEnvironment.Destination.HTTP.ReplyStatusCode = 201;
+
+		-- Multi-terminal fan-out: out1 audits, out2 returns the HTTP response.
+		-- DELETE NONE leaves both copies complete; RETURN FALSE stops a third,
+		-- implicit propagation from the Compute node's default terminal.
+		PROPAGATE TO TERMINAL 'out1' FINALIZE NONE DELETE NONE;
+		PROPAGATE TO TERMINAL 'out2' FINALIZE NONE DELETE NONE;
+		RETURN FALSE;
+	END;
+
+	CREATE PROCEDURE CopyMessageHeaders()
+	BEGIN
+		SET OutputRoot.Properties = InputRoot.Properties;
+	END;
+
+	CREATE PROCEDURE CopyEntireMessage()
+	BEGIN
+		SET OutputRoot = InputRoot;
+	END;
+
+END MODULE;

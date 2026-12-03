@@ -14,7 +14,7 @@ CREATE COMPUTE MODULE InventoryAsync_Compute
 		DECLARE itemCount INTEGER 0;
 
 		-- Sum requested quantity and find any line that exceeds warehouse capacity.
-		FOR itemRef AS orderRef.items[] DO
+		FOR itemRef AS orderRef.items.Item[] DO
 			SET itemCount = itemCount + 1;
 			SET totalQuantity = totalQuantity + COALESCE(itemRef.quantity, 0);
 			IF COALESCE(itemRef.quantity, 0) > WarehouseCapacity AND blockedSku = '' THEN
@@ -42,15 +42,17 @@ CREATE COMPUTE MODULE InventoryAsync_Compute
 			SET warehouse = 'WH-WEST';
 		END IF;
 
-		DECLARE reservationId CHARACTER 'RSV-' || SUBSTRING(CAST(CURRENT_TIMESTAMP AS CHARACTER FORMAT 'yyyyMMddHHmmss'), 1, 14);
-		DECLARE lowStock BIT FALSE;
+		DECLARE reservationId CHARACTER 'RSV-' || SUBSTRING(CAST(CURRENT_TIMESTAMP AS CHARACTER FORMAT 'yyyyMMddHHmmss') FROM 1 FOR 14);
+		DECLARE lowStock BOOLEAN FALSE;
 		IF totalQuantity >= WarehouseCapacity - LowStockThreshold THEN
 			SET lowStock = TRUE;
 		END IF;
 
+		CREATE LASTCHILD OF OutputRoot DOMAIN('JSON') NAME 'JSON';
 		CREATE FIELD OutputRoot.JSON.Data;
 		DECLARE out REFERENCE TO OutputRoot.JSON.Data;
 		SET out.orderId = orderId;
+		SET out.correlationId = COALESCE(orderRef.correlationId, UUIDASCHAR);
 		SET out.reservationId = reservationId;
 		SET out.reservationStatus = reservationStatus;
 		SET out.warehouse = warehouse;
@@ -62,6 +64,20 @@ CREATE COMPUTE MODULE InventoryAsync_Compute
 		SET OutputRoot.Properties.ContentType = 'application/json';
 
 		RETURN TRUE;
+	END;
+
+	-- The Compute node skeleton normally supplies these helper procedures;
+	-- define them explicitly because these modules are hand-authored files.
+	CREATE PROCEDURE CopyMessageHeaders()
+	BEGIN
+		SET OutputRoot.Properties = InputRoot.Properties;
+		SET OutputRoot.MQMD = InputRoot.MQMD;
+		SET OutputRoot.MQRFH2 = InputRoot.MQRFH2;
+	END;
+
+	CREATE PROCEDURE CopyEntireMessage()
+	BEGIN
+		SET OutputRoot = InputRoot;
 	END;
 
 END MODULE;

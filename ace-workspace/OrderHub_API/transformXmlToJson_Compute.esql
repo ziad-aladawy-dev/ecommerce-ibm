@@ -1,0 +1,102 @@
+CREATE COMPUTE MODULE transformXmlToJson_Compute
+
+	-- A single namespace declaration maps the XML prefix used by the payload.
+	-- XMLNSC keeps attributes and elements apart, so both can be read explicitly.
+	DECLARE hub NAMESPACE 'http://hub.example.com/order';
+
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		DECLARE corr CHARACTER COALESCE(
+			InputRoot.HTTPRequestHeader."X-Correlation-Id",
+			Environment.Variables.CorrelationId,
+			UUIDASCHAR);
+
+		-- EXISTS with a list is the compact way to prove that the XMLNSC parser
+		-- produced at least one root child.
+		IF NOT EXISTS(InputRoot.XMLNSC.*[]) THEN
+			THROW USER EXCEPTION CATALOG 'com.ibm.etools.mft.eb' MESSAGE 2951
+				VALUES('VALIDATION: XML body is empty or was not parsed as XMLNSC');
+		END IF;
+
+		DECLARE orderRef REFERENCE TO InputRoot.XMLNSC.hub:Order;
+		IF NOT LASTMOVE(orderRef) THEN
+			THROW USER EXCEPTION CATALOG 'com.ibm.etools.mft.eb' MESSAGE 2951
+				VALUES('VALIDATION: expected <Order> in namespace http://hub.example.com/order');
+		END IF;
+
+		-- Stage an XMLNSC-typed attribute in Environment before mapping it
+		-- into JSON. This demonstrates attribute creation, not only reading.
+		CREATE FIELD Environment.Variables.XmlProjection.Order;
+		SET Environment.Variables.XmlProjection.Order.(XMLNSC.Attribute)id =
+			orderRef.(XMLNSC.Attribute)id;
+		CREATE LASTCHILD OF OutputRoot DOMAIN('JSON') NAME 'JSON';
+		SET OutputRoot.JSON.Data.orderId =
+			Environment.Variables.XmlProjection.Order.(XMLNSC.Attribute)id;
+		SET OutputRoot.JSON.Data.customer.id = orderRef.hub:Customer.(XMLNSC.Attribute)id;
+		SET OutputRoot.JSON.Data.customer.name = orderRef.hub:Customer.hub:Name;
+		SET OutputRoot.JSON.Data.customer.email = orderRef.hub:Customer.hub:Email;
+		SET OutputRoot.JSON.Data.sourceFormat = 'XMLNSC';
+		SET OutputRoot.JSON.Data.correlationId = corr;
+
+		-- FIELDNAME and FIELDTYPE make the parser behaviour visible in the response.
+		CREATE FIELD OutputRoot.JSON.Data.sourceFields IDENTITY(JSON.Array);
+		DECLARE childIndex INTEGER 0;
+		FOR childRef AS orderRef.*[] DO
+			SET childIndex = childIndex + 1;
+			SET OutputRoot.JSON.Data.sourceFields.Field[childIndex].name = FIELDNAME(childRef);
+			SET OutputRoot.JSON.Data.sourceFields.Field[childIndex].type =
+				CAST(FIELDTYPE(childRef) AS CHARACTER);
+		END FOR;
+
+		CREATE FIELD OutputRoot.JSON.Data.lines IDENTITY(JSON.Array);
+		DECLARE lineCount INTEGER 0;
+		DECLARE lineTotal DECIMAL 0;
+		DECLARE subtotal DECIMAL 0;
+
+		IF EXISTS(orderRef.hub:Items.hub:Item[]) THEN
+			FOR itemRef AS orderRef.hub:Items.hub:Item[] DO
+				DECLARE quantity INTEGER COALESCE(CAST(itemRef.(XMLNSC.Attribute)quantity AS INTEGER), 0);
+				DECLARE unitPrice DECIMAL COALESCE(CAST(itemRef.(XMLNSC.Attribute)unitPrice AS DECIMAL), 0);
+				SET lineTotal = ROUND(quantity * unitPrice, 2);
+				SET subtotal = subtotal + lineTotal;
+
+				-- Build a line in place, then DETACH it and ATTACH it to the array.
+				-- This is the same technique used to move subtrees between parents.
+				CREATE LASTCHILD OF OutputRoot.JSON.Data NAME 'Item';
+				DECLARE lineRef REFERENCE TO OutputRoot.JSON.Data.Item;
+				SET lineRef.sku = itemRef.(XMLNSC.Attribute)sku;
+				SET lineRef.productName = COALESCE(itemRef.hub:ProductName, itemRef.(XMLNSC.Attribute)sku);
+				SET lineRef.quantity = quantity;
+				SET lineRef.unitPrice = unitPrice;
+				SET lineRef.lineTotal = lineTotal;
+				DETACH lineRef;
+				ATTACH lineRef TO OutputRoot.JSON.Data.lines AS LASTCHILD;
+				SET lineCount = lineCount + 1;
+			END FOR;
+		END IF;
+
+		SET OutputRoot.JSON.Data.lineCount = lineCount;
+		SET OutputRoot.JSON.Data.subtotal = ROUND(subtotal, 2);
+		SET OutputRoot.JSON.Data.tax = ROUND(subtotal * 0.15, 2);
+		SET OutputRoot.JSON.Data.total = ROUND(subtotal + ROUND(subtotal * 0.15, 2), 2);
+
+		SET OutputRoot.Properties.MessageDomain = 'JSON';
+		SET OutputRoot.Properties.ContentType = 'application/json';
+		SET OutputRoot.HTTPResponseHeader."X-Correlation-Id" = corr;
+		SET OutputLocalEnvironment.Destination.HTTP.ReplyStatusCode = 200;
+		SET Environment.Variables.CorrelationId = corr;
+
+		RETURN TRUE;
+	END;
+
+	CREATE PROCEDURE CopyMessageHeaders()
+	BEGIN
+		SET OutputRoot.Properties = InputRoot.Properties;
+	END;
+
+	CREATE PROCEDURE CopyEntireMessage()
+	BEGIN
+		SET OutputRoot = InputRoot;
+	END;
+
+END MODULE;

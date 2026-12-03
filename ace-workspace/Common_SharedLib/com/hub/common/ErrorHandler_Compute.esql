@@ -12,6 +12,8 @@ CREATE COMPUTE MODULE ErrorHandler_Compute
 		DECLARE severity CHAR 'ERROR';
 		DECLARE errorNumber INTEGER 0;
 		DECLARE insertOne CHAR '';
+		DECLARE diagnostic CHAR '';
+		DECLARE userMessage CHAR '';
 
 		DECLARE l1 REFERENCE TO InputExceptionList;
 		MOVE l1 FIRSTCHILD;
@@ -22,9 +24,15 @@ CREATE COMPUTE MODULE ErrorHandler_Compute
 			IF l1.Number IS NOT NULL THEN
 				SET errorNumber = l1.Number;
 			END IF;
-			IF EXISTS(l1.Insert.*[1]) THEN
+			IF l1.Insert.*[1] IS NOT NULL THEN
 				SET insertOne = FIELDVALUE(l1.Insert.*[1]);
 			END IF;
+			FOR insertRef1 AS l1.Insert[] DO
+				SET diagnostic = diagnostic || ' ' || COALESCE(CAST(insertRef1.Text AS CHARACTER), '');
+				IF insertRef1.Text IS NOT NULL THEN
+					SET userMessage = CAST(insertRef1.Text AS CHARACTER);
+				END IF;
+			END FOR;
 
 			DECLARE l2 REFERENCE TO l1;
 			MOVE l2 FIRSTCHILD;
@@ -35,9 +43,15 @@ CREATE COMPUTE MODULE ErrorHandler_Compute
 				IF l2.Number IS NOT NULL THEN
 					SET errorNumber = l2.Number;
 				END IF;
-				IF EXISTS(l2.Insert.*[1]) THEN
+				IF l2.Insert.*[1] IS NOT NULL THEN
 					SET insertOne = FIELDVALUE(l2.Insert.*[1]);
 				END IF;
+				FOR insertRef2 AS l2.Insert[] DO
+					SET diagnostic = diagnostic || ' ' || COALESCE(CAST(insertRef2.Text AS CHARACTER), '');
+					IF insertRef2.Text IS NOT NULL THEN
+						SET userMessage = CAST(insertRef2.Text AS CHARACTER);
+					END IF;
+				END FOR;
 
 				DECLARE l3 REFERENCE TO l2;
 				MOVE l3 FIRSTCHILD;
@@ -48,9 +62,47 @@ CREATE COMPUTE MODULE ErrorHandler_Compute
 					IF l3.Number IS NOT NULL THEN
 						SET errorNumber = l3.Number;
 					END IF;
-					IF EXISTS(l3.Insert.*[1]) THEN
+					IF l3.Insert.*[1] IS NOT NULL THEN
 						SET insertOne = FIELDVALUE(l3.Insert.*[1]);
 					END IF;
+					FOR insertRef3 AS l3.Insert[] DO
+						SET diagnostic = diagnostic || ' ' || COALESCE(CAST(insertRef3.Text AS CHARACTER), '');
+						IF insertRef3.Text IS NOT NULL THEN
+							SET userMessage = CAST(insertRef3.Text AS CHARACTER);
+						END IF;
+					END FOR;
+					DECLARE l4 REFERENCE TO l3;
+					MOVE l4 FIRSTCHILD;
+					WHILE LASTMOVE(l4) DO
+						SET errorText = COALESCE(l4.Text, errorText);
+						SET failedNode = COALESCE(l4.Label, failedNode);
+						IF l4.Number IS NOT NULL THEN
+							SET errorNumber = l4.Number;
+						END IF;
+						FOR insertRef4 AS l4.Insert[] DO
+							SET diagnostic = diagnostic || ' ' || COALESCE(CAST(insertRef4.Text AS CHARACTER), '');
+							IF insertRef4.Text IS NOT NULL THEN
+								SET userMessage = CAST(insertRef4.Text AS CHARACTER);
+							END IF;
+						END FOR;
+						DECLARE l5 REFERENCE TO l4;
+						MOVE l5 FIRSTCHILD;
+						WHILE LASTMOVE(l5) DO
+							SET errorText = COALESCE(l5.Text, errorText);
+							SET failedNode = COALESCE(l5.Label, failedNode);
+							IF l5.Number IS NOT NULL THEN
+								SET errorNumber = l5.Number;
+							END IF;
+							FOR insertRef5 AS l5.Insert[] DO
+								SET diagnostic = diagnostic || ' ' || COALESCE(CAST(insertRef5.Text AS CHARACTER), '');
+								IF insertRef5.Text IS NOT NULL THEN
+									SET userMessage = CAST(insertRef5.Text AS CHARACTER);
+								END IF;
+							END FOR;
+							MOVE l5 NEXTSIBLING;
+						END WHILE;
+						MOVE l4 NEXTSIBLING;
+					END WHILE;
 					MOVE l3 NEXTSIBLING;
 				END WHILE;
 
@@ -60,6 +112,11 @@ CREATE COMPUTE MODULE ErrorHandler_Compute
 			MOVE l1 NEXTSIBLING;
 		END WHILE;
 
+		IF errorNumber = 2951 AND TRIM(userMessage) <> '' THEN
+			SET errorText = userMessage;
+		ELSEIF TRIM(diagnostic) <> '' THEN
+			SET errorText = TRIM(diagnostic);
+		END IF;
 		DECLARE errorCode CHAR 'BIP' || CAST(errorNumber AS CHARACTER);
 		IF errorNumber = 0 THEN
 			SET errorCode = 'HUB_UNHANDLED';
@@ -69,7 +126,8 @@ CREATE COMPUTE MODULE ErrorHandler_Compute
 		DECLARE httpStatus INTEGER 500;
 		IF POSITION('VALIDATION' IN UPPER(errorText)) > 0 THEN
 			SET httpStatus = 400;
-		ELSEIF POSITION('NOT FOUND' IN UPPER(errorText)) > 0 THEN
+		ELSEIF POSITION('NOT FOUND' IN UPPER(errorText)) > 0
+			OR POSITION('NOT_FOUND' IN UPPER(errorText)) > 0 THEN
 			SET httpStatus = 404;
 		ELSEIF POSITION('BUSINESS' IN UPPER(errorText)) > 0
 			OR POSITION('RULE' IN UPPER(errorText)) > 0 THEN
@@ -88,14 +146,17 @@ CREATE COMPUTE MODULE ErrorHandler_Compute
 			INSERT INTO Database.ACEHUBDB.dbo.ErrorLogs
 				(CorrelationId, ErrorCode, Message, Severity, FailedNode, HttpStatus, CreatedAt)
 			VALUES
-				(corr, errorCode, SUBSTRING(errorText, 1, 900), severity, failedNode, httpStatus, CURRENT_TIMESTAMP);
+				(corr, errorCode, SUBSTRING(errorText FROM 1 FOR 900), severity, failedNode, httpStatus, CURRENT_TIMESTAMP);
 			SET Environment.Variables.ErrorHandler.DbWrite = 'OK';
 		END;
 
 		CREATE FIELD OutputRoot.JSON.Data;
 		DECLARE out REFERENCE TO OutputRoot.JSON.Data;
 		SET out.errorCode = errorCode;
-		SET out.message = errorText;
+		-- Keep SQL diagnostics in ErrorLogs; never expose database internals in HTTP 500.
+		SET out.message = CASE WHEN httpStatus = 500
+			THEN 'Internal server error; see ErrorLogs for details'
+			ELSE errorText END;
 		SET out.correlationId = corr;
 		SET out.timestamp = CAST(CURRENT_TIMESTAMP AS CHARACTER FORMAT 'yyyy-MM-dd''T''HH:mm:ss.SSS');
 		SET out.failedNode = failedNode;

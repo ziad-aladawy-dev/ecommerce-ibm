@@ -1,0 +1,262 @@
+CREATE COMPUTE MODULE createBatchOrders_Compute
+
+	-- Split one CSV line into the next non-quoted field. INOUT lets the caller
+	-- carry the remaining text across repeated calls.
+	CREATE PROCEDURE NextCsvField(INOUT rest CHARACTER, OUT value CHARACTER)
+	BEGIN
+		DECLARE commaPos INTEGER POSITION(',' IN rest);
+		IF commaPos = 0 THEN
+			SET value = TRIM(rest);
+			SET rest = '';
+		ELSE
+			SET value = TRIM(SUBSTRING(rest FROM 1 FOR commaPos - 1));
+			SET rest = SUBSTRING(rest FROM commaPos + 1);
+		END IF;
+	END;
+
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		DECLARE corr CHARACTER COALESCE(
+			InputRoot.HTTPRequestHeader."X-Correlation-Id",
+			Environment.Variables.CorrelationId,
+			UUIDASCHAR);
+
+		-- The HTTPInput is intentionally BLOB. Batch data is parsed by ESQL so
+		-- malformed CSV becomes a controlled validation error, not a parser fault.
+		DECLARE rawText CHARACTER CAST(InputRoot.BLOB.BLOB AS CHARACTER CCSID 1208);
+		DECLARE remaining CHARACTER rawText;
+		DECLARE lineText CHARACTER '';
+		DECLARE lineNo INTEGER 0;
+		DECLARE totalRecords INTEGER 0;
+		DECLARE accepted INTEGER 0;
+		DECLARE rejected INTEGER 0;
+		DECLARE newlinePos INTEGER 0;
+		DECLARE resultIndex INTEGER 0;
+
+		DECLARE rest CHARACTER '';
+		DECLARE fOrderId CHARACTER '';
+		DECLARE fCustomerId CHARACTER '';
+		DECLARE fCustomerName CHARACTER '';
+		DECLARE fCustomerEmail CHARACTER '';
+		DECLARE fTier CHARACTER '';
+		DECLARE fCurrency CHARACTER '';
+		DECLARE fSku CHARACTER '';
+		DECLARE fProductName CHARACTER '';
+		DECLARE fQuantity CHARACTER '';
+		DECLARE fUnitPrice CHARACTER '';
+		DECLARE rowQuantity INTEGER 0;
+		DECLARE rowUnitPrice DECIMAL 0;
+		DECLARE rowSubtotal DECIMAL 0;
+		DECLARE rowTax DECIMAL 0;
+		DECLARE rowTotal DECIMAL 0;
+		DECLARE rowFraud INTEGER 0;
+		DECLARE rowExpress BOOLEAN FALSE;
+		DECLARE rowOk BOOLEAN FALSE;
+		DECLARE failureReason CHARACTER '';
+
+		IF LENGTH(TRIM(remaining)) = 0 THEN
+			THROW USER EXCEPTION CATALOG 'com.ibm.etools.mft.eb' MESSAGE 2951
+				VALUES('VALIDATION: batch payload is empty');
+		END IF;
+
+		WHILE LENGTH(TRIM(remaining)) > 0 DO
+			-- Split on LF; strip the CR from CRLF payloads.
+			SET newlinePos = POSITION(CAST(X'0A' AS CHARACTER CCSID 1208) IN remaining);
+			IF newlinePos = 0 THEN
+				SET lineText = remaining;
+				SET remaining = '';
+			ELSE
+				SET lineText = SUBSTRING(remaining FROM 1 FOR newlinePos - 1);
+				SET remaining = SUBSTRING(remaining FROM newlinePos + 1);
+			END IF;
+			SET lineText = TRIM(TRIM(TRAILING CAST(X'0D' AS CHARACTER CCSID 1208) FROM lineText));
+
+			IF LENGTH(lineText) > 0 THEN
+				SET lineNo = lineNo + 1;
+
+				-- Accept an optional header row. A header is detected by the
+				-- presence of the customerId token, not by a fixed line number.
+				IF lineNo = 1 AND POSITION('CUSTOMERID' IN UPPER(lineText)) > 0 THEN
+					SET lineText = '';
+				END IF;
+
+				IF LENGTH(lineText) > 0 THEN
+					SET totalRecords = totalRecords + 1;
+					SET rest = lineText;
+					CALL NextCsvField(rest, fOrderId);
+					CALL NextCsvField(rest, fCustomerId);
+					CALL NextCsvField(rest, fCustomerName);
+					CALL NextCsvField(rest, fCustomerEmail);
+					CALL NextCsvField(rest, fTier);
+					CALL NextCsvField(rest, fCurrency);
+					CALL NextCsvField(rest, fSku);
+					CALL NextCsvField(rest, fProductName);
+					CALL NextCsvField(rest, fQuantity);
+					CALL NextCsvField(rest, fUnitPrice);
+
+					SET fTier = UPPER(COALESCE(fTier, 'STANDARD'));
+					IF fTier = '' THEN
+						SET fTier = 'STANDARD';
+					END IF;
+					SET fCurrency = UPPER(COALESCE(fCurrency, 'USD'));
+					IF fCurrency = '' THEN
+						SET fCurrency = 'USD';
+					END IF;
+					IF fOrderId = '' THEN
+						SET fOrderId = 'ORD-BATCH-'
+							|| SUBSTRING(CAST(CURRENT_TIMESTAMP AS CHARACTER FORMAT 'yyyyMMddHHmmss') FROM 1 FOR 14)
+							|| '-' || CAST(com.hub.common.NextSequence() AS CHARACTER);
+					END IF;
+
+					SET rowOk = FALSE;
+					SET failureReason = '';
+					SET rowQuantity = 0;
+					SET rowUnitPrice = 0;
+					-- Conversion faults reject this row, not the entire CSV batch.
+					BEGIN
+						DECLARE EXIT HANDLER FOR SQLSTATE LIKE '%'
+						BEGIN
+							SET failureReason = 'quantity and unitPrice must be numeric';
+						END;
+						SET rowQuantity = CAST(COALESCE(fQuantity, '0') AS INTEGER);
+						SET rowUnitPrice = CAST(COALESCE(fUnitPrice, '0') AS DECIMAL);
+					END;
+
+					IF failureReason <> '' THEN
+						SET rowOk = FALSE;
+					ELSEIF fCustomerId = '' OR fCustomerName = '' OR fSku = '' THEN
+						SET failureReason = 'customerId, customerName and sku are required';
+					ELSEIF fTier <> 'STANDARD' AND fTier <> 'EXPRESS' AND fTier <> 'VIP' THEN
+						SET failureReason = 'tier must be STANDARD, EXPRESS or VIP';
+					ELSEIF rowQuantity <= 0 THEN
+						SET failureReason = 'quantity must be greater than zero';
+					ELSEIF rowUnitPrice < 0 THEN
+						SET failureReason = 'unitPrice must be zero or greater';
+					ELSE
+						SET rowSubtotal = ROUND(rowQuantity * rowUnitPrice, 2);
+						CALL com.hub.common.CalculateTotals(rowSubtotal, 0.15, rowTax, rowTotal);
+						SET rowFraud = com.hub.common.FraudScoreFor(rowTotal, fTier, rowQuantity);
+						SET rowExpress = (fTier = 'EXPRESS') OR (rowTotal >= 1000.00);
+
+						-- One transaction block per record. A duplicate key or any
+						-- SQL failure rejects only this record and keeps the batch going.
+						BEGIN
+							DECLARE EXIT HANDLER FOR SQLSTATE LIKE '%'
+							BEGIN
+								SET rowOk = FALSE;
+								SET failureReason = 'SQL ' || SQLSTATE || ': ' || SQLERRORTEXT;
+								SET Environment.Variables.Batch.LastSqlState = SQLSTATE;
+								SET Environment.Variables.Batch.LastSqlText = SQLERRORTEXT;
+							END;
+
+							INSERT INTO Database.ACEHUBDB.dbo.Orders
+								(OrderId, CustomerId, CustomerName, CustomerEmail, Tier, Status, Currency,
+								 Subtotal, Tax, Total, FraudScore, IsExpress, CorrelationId, CreatedAt, UpdatedAt)
+							VALUES
+								(fOrderId, fCustomerId, fCustomerName, fCustomerEmail, fTier, 'RECEIVED', fCurrency,
+								 rowSubtotal, rowTax, rowTotal, rowFraud,
+								 CASE WHEN rowExpress THEN 1 ELSE 0 END,
+								 corr, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP);
+
+							INSERT INTO Database.ACEHUBDB.dbo.OrderItems
+								(OrderId, Sku, ProductName, Quantity, UnitPrice, LineTotal)
+							VALUES
+								(fOrderId, fSku, COALESCE(NULLIF(fProductName, ''), fSku),
+								 rowQuantity, rowUnitPrice, rowSubtotal);
+
+							SET rowOk = TRUE;
+						END;
+					END IF;
+
+					IF rowOk THEN
+						SET accepted = accepted + 1;
+					ELSE
+						SET rejected = rejected + 1;
+					END IF;
+
+					-- Persist a summary row for the final JSON response.
+					SET Environment.Variables.Batch.Result[totalRecords].orderId = fOrderId;
+					SET Environment.Variables.Batch.Result[totalRecords].customerId = fCustomerId;
+					SET Environment.Variables.Batch.Result[totalRecords].status =
+						CASE WHEN rowOk THEN 'ACCEPTED' ELSE 'REJECTED' END;
+					SET Environment.Variables.Batch.Result[totalRecords].reason = failureReason;
+					SET Environment.Variables.Batch.Result[totalRecords].total = rowTotal;
+
+					IF rowOk THEN
+						-- Splitter pattern: emit each accepted order on out1. The
+						-- AuditLogger subflow records the child before the loop continues.
+						DELETE FIELD OutputRoot.JSON;
+						CREATE LASTCHILD OF OutputRoot DOMAIN('JSON') NAME 'JSON';
+						SET OutputRoot.JSON.Data.eventType = 'BATCH_ORDER_ACCEPTED';
+						SET OutputRoot.JSON.Data.orderId = fOrderId;
+						SET OutputRoot.JSON.Data.customerId = fCustomerId;
+						SET OutputRoot.JSON.Data.customerName = fCustomerName;
+						SET OutputRoot.JSON.Data.tier = fTier;
+						SET OutputRoot.JSON.Data.currency = fCurrency;
+						SET OutputRoot.JSON.Data.subtotal = rowSubtotal;
+						SET OutputRoot.JSON.Data.tax = rowTax;
+						SET OutputRoot.JSON.Data.total = rowTotal;
+						SET OutputRoot.JSON.Data.correlationId = corr;
+						SET OutputRoot.Properties.MessageDomain = 'JSON';
+						SET OutputRoot.Properties.ContentType = 'application/json';
+
+						SET Environment.Variables.Audit.CorrelationId = corr;
+						SET Environment.Variables.Audit.FlowName = 'createBatchOrders';
+						SET Environment.Variables.Audit.Action = 'BATCH_CHILD_PROPAGATE';
+						SET Environment.Variables.Audit.PayloadSummary =
+							'orderId=' || fOrderId || ' total=' || CAST(rowTotal AS CHARACTER);
+						SET Environment.Variables.Audit.Status = 'ACCEPTED';
+
+						PROPAGATE TO TERMINAL 'out1' FINALIZE NONE DELETE NONE;
+					END IF;
+				END IF;
+			END IF;
+		END WHILE;
+
+		IF totalRecords = 0 THEN
+			THROW USER EXCEPTION CATALOG 'com.ibm.etools.mft.eb' MESSAGE 2951
+				VALUES('VALIDATION: batch payload contained no data rows');
+		END IF;
+
+		-- Final aggregation on out2. IDENTITY(JSON.Array) guarantees an array
+		-- even when every record was rejected.
+		DELETE FIELD OutputRoot.JSON;
+		CREATE LASTCHILD OF OutputRoot DOMAIN('JSON') NAME 'JSON';
+		SET OutputRoot.JSON.Data.totalRecords = totalRecords;
+		SET OutputRoot.JSON.Data.accepted = accepted;
+		SET OutputRoot.JSON.Data.rejected = rejected;
+		SET OutputRoot.JSON.Data.correlationId = corr;
+		CREATE FIELD OutputRoot.JSON.Data.items IDENTITY(JSON.Array);
+
+		IF CARDINALITY(Environment.Variables.Batch.Result[]) > 0 THEN
+			FOR resultRef AS Environment.Variables.Batch.Result[] DO
+				SET resultIndex = resultIndex + 1;
+				SET OutputRoot.JSON.Data.items.Item[resultIndex].orderId = resultRef.orderId;
+				SET OutputRoot.JSON.Data.items.Item[resultIndex].customerId = resultRef.customerId;
+				SET OutputRoot.JSON.Data.items.Item[resultIndex].status = resultRef.status;
+				SET OutputRoot.JSON.Data.items.Item[resultIndex].reason = resultRef.reason;
+				SET OutputRoot.JSON.Data.items.Item[resultIndex].total = resultRef.total;
+			END FOR;
+		END IF;
+
+		SET OutputRoot.Properties.MessageDomain = 'JSON';
+		SET OutputRoot.Properties.ContentType = 'application/json';
+		SET OutputRoot.HTTPResponseHeader."X-Correlation-Id" = corr;
+		SET OutputLocalEnvironment.Destination.HTTP.ReplyStatusCode = 200;
+		SET Environment.Variables.CorrelationId = corr;
+
+		PROPAGATE TO TERMINAL 'out2' FINALIZE NONE DELETE NONE;
+		RETURN FALSE;
+	END;
+
+	CREATE PROCEDURE CopyMessageHeaders()
+	BEGIN
+		SET OutputRoot.Properties = InputRoot.Properties;
+	END;
+
+	CREATE PROCEDURE CopyEntireMessage()
+	BEGIN
+		SET OutputRoot = InputRoot;
+	END;
+
+END MODULE;

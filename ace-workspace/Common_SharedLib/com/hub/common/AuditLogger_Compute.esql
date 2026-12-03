@@ -4,6 +4,9 @@ CREATE COMPUTE MODULE AuditLogger_Compute
 
 	CREATE FUNCTION Main() RETURNS BOOLEAN
 	BEGIN
+		-- Audit is a side effect; keep the original message available to downstream nodes.
+		CALL CopyEntireMessage();
+
 		DECLARE corr CHARACTER COALESCE(Environment.Variables.Audit.CorrelationId,
 			Environment.Variables.CorrelationId, UUIDASCHAR);
 		DECLARE flowName CHARACTER COALESCE(Environment.Variables.Audit.FlowName, 'UnknownFlow');
@@ -12,7 +15,7 @@ CREATE COMPUTE MODULE AuditLogger_Compute
 		DECLARE status CHARACTER COALESCE(Environment.Variables.Audit.Status, 'OK');
 
 		IF summary = '' THEN
-			IF EXISTS(InputRoot.*[]) THEN
+			IF CARDINALITY(InputRoot.*[]) > 0 THEN
 				SET summary = 'fields=' || CAST(CARDINALITY(InputRoot.*[]) AS CHARACTER);
 			ELSE
 				SET summary = 'empty';
@@ -28,11 +31,15 @@ CREATE COMPUTE MODULE AuditLogger_Compute
 			INSERT INTO Database.ACEHUBDB.dbo.AuditLogs
 				(CorrelationId, FlowName, Action, PayloadSummary, Status, CreatedAt)
 			VALUES
-				(corr, flowName, action, SUBSTRING(summary, 1, 900), status, CURRENT_TIMESTAMP);
+				(corr, flowName, action, SUBSTRING(summary FROM 1 FOR 900), status, CURRENT_TIMESTAMP);
 			SET Environment.Variables.Audit.DbWrite = 'OK';
 		END;
 
 		RETURN TRUE;
+	END;
+
+	CREATE PROCEDURE CopyEntireMessage() BEGIN
+		SET OutputRoot = InputRoot;
 	END;
 
 END MODULE;

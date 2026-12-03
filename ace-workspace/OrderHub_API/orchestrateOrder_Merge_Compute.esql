@@ -1,0 +1,49 @@
+CREATE COMPUTE MODULE orchestrateOrder_Merge_Compute
+
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		CALL CopyEntireMessage();
+
+		DECLARE corr CHARACTER COALESCE(Environment.Variables.CorrelationId, UUIDASCHAR);
+		DECLARE pricingTotal DECIMAL COALESCE(InputRoot.JSON.Data.pricing.total, 0);
+		DECLARE riskBand CHARACTER COALESCE(InputRoot.JSON.Data.pricing.riskBand, 'UNKNOWN');
+
+		-- The synchronous CallableFlowInvoke already returned the original order
+		-- plus its pricing block. Add the asynchronous reservation status and the
+		-- merged view that the Angular dashboard renders.
+		SET OutputRoot.JSON.Data.asyncReservation.status = 'PENDING';
+		SET OutputRoot.JSON.Data.asyncReservation.correlator = 'ORDER_INVENTORY_ASYNC';
+		SET OutputRoot.JSON.Data.asyncReservation.queuedAt =
+			CAST(CURRENT_TIMESTAMP AS CHARACTER FORMAT 'yyyy-MM-dd''T''HH:mm:ss.SSS');
+		SET OutputRoot.JSON.Data.asyncReservation.endpoint = 'FulfillmentEngine_App/ReserveInventory';
+		SET OutputRoot.JSON.Data.mergedTotal = pricingTotal;
+		SET OutputRoot.JSON.Data.riskBand = riskBand;
+		SET OutputRoot.JSON.Data.correlationId = corr;
+		SET OutputRoot.Properties.MessageDomain = 'JSON';
+		SET OutputRoot.Properties.ContentType = 'application/json';
+		SET OutputRoot.HTTPResponseHeader."X-Correlation-Id" = corr;
+		SET OutputLocalEnvironment.Destination.HTTP.ReplyStatusCode = 200;
+		SET Environment.Variables.CorrelationId = corr;
+		SET Environment.Variables.Audit.CorrelationId = corr;
+		SET Environment.Variables.Audit.FlowName = 'orchestrateOrder';
+		SET Environment.Variables.Audit.Action = 'PRICING_SYNC_COMPLETE';
+		SET Environment.Variables.Audit.PayloadSummary =
+			'orderId=' || COALESCE(InputRoot.JSON.Data.orderId, '?')
+			|| ' total=' || CAST(pricingTotal AS CHARACTER)
+			|| ' risk=' || riskBand;
+		SET Environment.Variables.Audit.Status = 'OK';
+
+		RETURN TRUE;
+	END;
+
+	CREATE PROCEDURE CopyMessageHeaders()
+	BEGIN
+		SET OutputRoot.Properties = InputRoot.Properties;
+	END;
+
+	CREATE PROCEDURE CopyEntireMessage()
+	BEGIN
+		SET OutputRoot = InputRoot;
+	END;
+
+END MODULE;

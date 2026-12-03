@@ -90,14 +90,14 @@ BEGIN
 	INSERT INTO Database.ACEHUBDB.dbo.AuditLogs
 		(CorrelationId, FlowName, Action, PayloadSummary, Status, CreatedAt)
 	VALUES
-		(correlationId, flowName, action, SUBSTRING(COALESCE(payloadSummary, ''), 1, 900), status, CURRENT_TIMESTAMP);
+		(correlationId, flowName, action, SUBSTRING(COALESCE(payloadSummary, '') FROM 1 FOR 900), status, CURRENT_TIMESTAMP);
 END;
 
 -- Return a short human-readable summary of any message tree without assuming a domain.
 CREATE FUNCTION PayloadSummary(IN root REFERENCE) RETURNS CHARACTER
 BEGIN
 	DECLARE summary CHARACTER '';
-	IF EXISTS(root.*[]) THEN
+	IF CARDINALITY(root.*[]) > 0 THEN
 		SET summary = 'fields=' || CAST(CARDINALITY(root.*[]) AS CHARACTER);
 	ELSE
 		SET summary = 'empty';

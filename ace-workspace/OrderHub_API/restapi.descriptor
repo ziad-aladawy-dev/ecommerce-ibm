@@ -1,5 +1,10 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <ns2:restapiDescriptor xmlns="http://com.ibm.etools.mft.descriptor.base" xmlns:ns2="http://com.ibm.etools.mft.descriptor.restapi" definitionType="swagger_20" definitionFile="OrderHub-swagger.json" implementation="gen/OrderHub_API.msgflow" https="false" definitionWithExtRef="false" faultFormat="JSON">
+    <references>
+        <sharedLibraryReference>
+            <libraryName>Common_SharedLib</libraryName>
+        </sharedLibraryReference>
+    </references>
     <ns2:operations>
         <ns2:operation name="getHealth" implementation="getHealth.subflow"/>
         <ns2:operation name="getOrders" implementation="getOrders.subflow"/>

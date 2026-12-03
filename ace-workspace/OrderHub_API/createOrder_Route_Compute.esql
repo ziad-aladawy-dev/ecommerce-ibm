@@ -1,0 +1,34 @@
+CREATE COMPUTE MODULE createOrder_Route_Compute
+
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		CALL CopyEntireMessage();
+
+		DECLARE route CHARACTER COALESCE(Environment.Variables.Order.Route, 'STANDARD');
+
+		-- Each route label converges here. The final hand-off uses PROPAGATE TO
+		-- LABEL so the response and audit branches can run independently.
+		SET Environment.Variables.Audit.CorrelationId = Environment.Variables.CorrelationId;
+		SET Environment.Variables.Audit.FlowName = 'createOrder';
+		SET Environment.Variables.Audit.Action = 'ROUTE_' || route;
+		SET Environment.Variables.Audit.PayloadSummary =
+			'orderId=' || COALESCE(Environment.Variables.Order.OrderId, '?')
+			|| ' tier=' || COALESCE(Environment.Variables.Order.Tier, '?')
+			|| ' total=' || CAST(COALESCE(Environment.Variables.Order.Total, 0) AS CHARACTER);
+		SET Environment.Variables.Audit.Status = 'ROUTED';
+
+		PROPAGATE TO LABEL 'FINALIZE_LABEL' FINALIZE NONE DELETE NONE;
+		RETURN FALSE;
+	END;
+
+	CREATE PROCEDURE CopyMessageHeaders()
+	BEGIN
+		SET OutputRoot.Properties = InputRoot.Properties;
+	END;
+
+	CREATE PROCEDURE CopyEntireMessage()
+	BEGIN
+		SET OutputRoot = InputRoot;
+	END;
+
+END MODULE;

@@ -15,7 +15,7 @@ nsPrefix="com_hub_common_ErrorHandler.subflow">
 <nodes xmi:type="eflow:FCMSink" xmi:id="OutTerminal.Output_1" location="525,25">
 <translation xmi:type="utility:TranslatableString" key="Output" bundleName="com/hub/common/ErrorHandler" pluginId="Common_SharedLib"/>
 </nodes>
-<nodes xmi:type="ComIbmCompute.msgnode:FCMComposite_1" xmi:id="FCMComposite_1_1" location="250,25" dataSource="ACEHUBDB" computeExpression="esql://routine/com.hub.common#ErrorHandler_Compute.Main">
+<nodes xmi:type="ComIbmCompute.msgnode:FCMComposite_1" xmi:id="FCMComposite_1_1" location="250,25" dataSource="ACEHUBDB" computeExpression="esql://routine/com.hub.common#ErrorHandler_Compute.Main" computeMode="all">
 <translation xmi:type="utility:ConstantString" string="Build Error Response"/>
 </nodes>
 <connections xmi:type="eflow:FCMConnection" xmi:id="FCMConnection_1" targetNode="FCMComposite_1_1" sourceNode="InTerminal.Input_1" sourceTerminalName="OutTerminal.out" targetTerminalName="InTerminal.in"/>
