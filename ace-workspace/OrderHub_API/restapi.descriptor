@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<ns2:restapiDescriptor xmlns="http://com.ibm.etools.mft.descriptor.base" xmlns:ns2="http://com.ibm.etools.mft.descriptor.restapi" definitionType="swagger_20" definitionFile="OrderHub-swagger.json" implementation="gen/OrderHub_API.msgflow" https="false" definitionWithExtRef="false" faultFormat="JSON">
+    <ns2:operations>
+        <ns2:operation name="getHealth" implementation="getHealth.subflow"/>
+        <ns2:operation name="getOrders" implementation="getOrders.subflow"/>
+        <ns2:operation name="createOrder" implementation="createOrder.subflow"/>
+        <ns2:operation name="getOrderById" implementation="getOrderById.subflow"/>
+        <ns2:operation name="updateOrderStatus" implementation="updateOrderStatus.subflow"/>
+        <ns2:operation name="orchestrateOrder" implementation="orchestrateOrder.subflow"/>
+        <ns2:operation name="createBatchOrders" implementation="createBatchOrders.subflow"/>
+        <ns2:operation name="transformXmlToJson" implementation="transformXmlToJson.subflow"/>
+        <ns2:operation name="simulateError" implementation="simulateError.subflow"/>
+        <ns2:operation name="getAuditLogs" implementation="getAuditLogs.subflow"/>
+        <ns2:operation name="getErrorLogs" implementation="getErrorLogs.subflow"/>
+    </ns2:operations>
+    <ns2:errorHandlers/>
+</ns2:restapiDescriptor>

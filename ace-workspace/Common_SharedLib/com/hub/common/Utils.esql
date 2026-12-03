@@ -1,0 +1,106 @@
+BROKER SCHEMA com.hub.common
+
+-- Shared constants and thread-safe in-memory sequence.
+-- HubSequence is SHARED so every flow in every application sees the same counter.
+-- The increment is wrapped in BEGIN ATOMIC ... END to make it thread-safe.
+DECLARE HubSequence SHARED INTEGER 0;
+DECLARE MaxBatchSize CONSTANT INTEGER 500;
+DECLARE LowRiskThreshold CONSTANT INTEGER 40;
+DECLARE HighValueThreshold CONSTANT DECIMAL 1000.00;
+
+CREATE FUNCTION NewCorrelationId() RETURNS CHARACTER
+BEGIN
+	RETURN UUIDASCHAR;
+END;
+
+CREATE FUNCTION CurrentIsoTimestamp() RETURNS CHARACTER
+BEGIN
+	RETURN CAST(CURRENT_TIMESTAMP AS CHARACTER FORMAT 'yyyy-MM-dd''T''HH:mm:ss.SSS');
+END;
+
+CREATE FUNCTION SanitizeText(IN value CHARACTER) RETURNS CHARACTER
+BEGIN
+	RETURN TRIM(COALESCE(value, ''));
+END;
+
+CREATE FUNCTION CorrelationOrDefault(IN value CHARACTER) RETURNS CHARACTER
+BEGIN
+	RETURN COALESCE(NULLIF(TRIM(value), ''), UUIDASCHAR);
+END;
+
+CREATE FUNCTION NextSequence() RETURNS INTEGER
+BEGIN
+	BEGIN ATOMIC
+		SET HubSequence = HubSequence + 1;
+	END;
+	RETURN HubSequence;
+END;
+
+CREATE FUNCTION TierDiscount(IN tier CHARACTER) RETURNS DECIMAL
+BEGIN
+	RETURN CASE UPPER(COALESCE(tier, 'STANDARD'))
+		WHEN 'VIP' THEN 0.15
+		WHEN 'EXPRESS' THEN 0.10
+		ELSE 0.02
+	END;
+END;
+
+CREATE FUNCTION HttpStatusFor(IN code CHARACTER) RETURNS INTEGER
+BEGIN
+	RETURN CASE UPPER(COALESCE(code, ''))
+		WHEN 'VALIDATION_ERROR' THEN 400
+		WHEN 'NOT_FOUND' THEN 404
+		WHEN 'BUSINESS_RULE_EXCEPTION' THEN 422
+		ELSE 500
+	END;
+END;
+
+CREATE FUNCTION FraudScoreFor(IN total DECIMAL, IN tier CHARACTER, IN itemCount INTEGER) RETURNS INTEGER
+BEGIN
+	DECLARE score INTEGER 10;
+	IF total > HighValueThreshold THEN
+		SET score = score + 35;
+	END IF;
+	IF UPPER(COALESCE(tier, 'STANDARD')) = 'VIP' THEN
+		SET score = score + 10;
+	END IF;
+	IF itemCount > 20 THEN
+		SET score = score + 25;
+	END IF;
+	RETURN score;
+END;
+
+CREATE PROCEDURE CalculateTotals(
+	IN subtotal DECIMAL,
+	IN taxRate DECIMAL,
+	INOUT taxAmount DECIMAL,
+	INOUT totalAmount DECIMAL)
+BEGIN
+	SET taxAmount = ROUND(subtotal * taxRate, 2);
+	SET totalAmount = subtotal + taxAmount;
+END;
+
+CREATE PROCEDURE AuditEvent(
+	IN correlationId CHARACTER,
+	IN flowName CHARACTER,
+	IN action CHARACTER,
+	IN payloadSummary CHARACTER,
+	IN status CHARACTER)
+BEGIN
+	INSERT INTO Database.ACEHUBDB.dbo.AuditLogs
+		(CorrelationId, FlowName, Action, PayloadSummary, Status, CreatedAt)
+	VALUES
+		(correlationId, flowName, action, SUBSTRING(COALESCE(payloadSummary, ''), 1, 900), status, CURRENT_TIMESTAMP);
+END;
+
+-- Return a short human-readable summary of any message tree without assuming a domain.
+CREATE FUNCTION PayloadSummary(IN root REFERENCE) RETURNS CHARACTER
+BEGIN
+	DECLARE summary CHARACTER '';
+	IF EXISTS(root.*[]) THEN
+		SET summary = 'fields=' || CAST(CARDINALITY(root.*[]) AS CHARACTER);
+	ELSE
+		SET summary = 'empty';
+	END IF;
+	RETURN summary;
+END;

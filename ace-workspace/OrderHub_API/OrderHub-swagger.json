@@ -1,0 +1,332 @@
+{
+  "swagger": "2.0",
+  "info": {
+    "title": "Enterprise Order & Payment Orchestration Hub API",
+    "version": "1.0.0",
+    "description": "IBM App Connect Enterprise v12 REST API used by the Angular integration workbench. Every operation maps to an ACE subflow and demonstrates a specific integration pattern."
+  },
+  "basePath": "/api/v1",
+  "schemes": ["http"],
+  "consumes": ["application/json", "application/xml", "text/csv", "text/plain"],
+  "produces": ["application/json"],
+  "paths": {
+    "/health": {
+      "get": {
+        "operationId": "getHealth",
+        "summary": "Integration server health and deployed flow status",
+        "responses": {
+          "200": {
+            "description": "Health snapshot",
+            "schema": {"$ref": "#/definitions/Health"}
+          }
+        }
+      }
+    },
+    "/orders": {
+      "get": {
+        "operationId": "getOrders",
+        "summary": "List orders with optional status, tier and minimum amount filters",
+        "parameters": [
+          {"name": "status", "in": "query", "required": false, "type": "string"},
+          {"name": "tier", "in": "query", "required": false, "type": "string"},
+          {"name": "minAmount", "in": "query", "required": false, "type": "number", "format": "double"},
+          {"name": "limit", "in": "query", "required": false, "type": "integer", "default": 50}
+        ],
+        "responses": {
+          "200": {"description": "Order list", "schema": {"$ref": "#/definitions/OrderList"}}
+        }
+      },
+      "post": {
+        "operationId": "createOrder",
+        "summary": "Order intake with validation, enrichment, Filter, RouteToLabel and PROPAGATE",
+        "parameters": [
+          {"name": "body", "in": "body", "required": true, "schema": {"$ref": "#/definitions/OrderRequest"}}
+        ],
+        "responses": {
+          "201": {"description": "Order accepted", "schema": {"$ref": "#/definitions/OrderResult"}},
+          "400": {"description": "Validation error", "schema": {"$ref": "#/definitions/ErrorResponse"}}
+        }
+      }
+    },
+    "/orders/{orderId}": {
+      "get": {
+        "operationId": "getOrderById",
+        "summary": "Read one order and its items",
+        "parameters": [
+          {"name": "orderId", "in": "path", "required": true, "type": "string"}
+        ],
+        "responses": {
+          "200": {"description": "Order detail", "schema": {"$ref": "#/definitions/Order"}},
+          "404": {"description": "Order not found", "schema": {"$ref": "#/definitions/ErrorResponse"}}
+        }
+      }
+    },
+    "/orders/{orderId}/status": {
+      "put": {
+        "operationId": "updateOrderStatus",
+        "summary": "Update order status and publish an MQ event with MQMD and MQRFH2 headers",
+        "parameters": [
+          {"name": "orderId", "in": "path", "required": true, "type": "string"},
+          {"name": "body", "in": "body", "required": true, "schema": {"$ref": "#/definitions/StatusUpdate"}}
+        ],
+        "responses": {
+          "200": {"description": "Status updated", "schema": {"$ref": "#/definitions/StatusResult"}},
+          "404": {"description": "Order not found", "schema": {"$ref": "#/definitions/ErrorResponse"}}
+        }
+      }
+    },
+    "/orders/{orderId}/orchestrate": {
+      "post": {
+        "operationId": "orchestrateOrder",
+        "summary": "Callable flow orchestration with synchronous pricing and asynchronous inventory reservation",
+        "parameters": [
+          {"name": "orderId", "in": "path", "required": true, "type": "string"},
+          {"name": "body", "in": "body", "required": false, "schema": {"$ref": "#/definitions/OrderRequest"}}
+        ],
+        "responses": {
+          "200": {"description": "Merged pricing and inventory response", "schema": {"$ref": "#/definitions/OrchestrationResult"}},
+          "404": {"description": "Order not found", "schema": {"$ref": "#/definitions/ErrorResponse"}}
+        }
+      }
+    },
+    "/orders/batch": {
+      "post": {
+        "operationId": "createBatchOrders",
+        "summary": "Split a CSV or JSON batch into individual orders with loop PROPAGATE",
+        "consumes": ["text/csv", "text/plain", "application/json"],
+        "parameters": [
+          {"name": "body", "in": "body", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {"description": "Batch summary", "schema": {"$ref": "#/definitions/BatchSummary"}},
+          "400": {"description": "Empty or malformed batch", "schema": {"$ref": "#/definitions/ErrorResponse"}}
+        }
+      }
+    },
+    "/transform/xml-to-json": {
+      "post": {
+        "operationId": "transformXmlToJson",
+        "summary": "Parse namespaced XMLNSC order payload and build JSON output",
+        "consumes": ["application/xml", "text/xml", "text/plain"],
+        "parameters": [
+          {"name": "body", "in": "body", "required": true, "schema": {"type": "string"}}
+        ],
+        "responses": {
+          "200": {"description": "Converted JSON", "schema": {"$ref": "#/definitions/TransformResult"}},
+          "400": {"description": "Invalid XML", "schema": {"$ref": "#/definitions/ErrorResponse"}}
+        }
+      }
+    },
+    "/simulate/error": {
+      "post": {
+        "operationId": "simulateError",
+        "summary": "Throw validation, business, database or unhandled exceptions for rollback demonstration",
+        "parameters": [
+          {"name": "body", "in": "body", "required": true, "schema": {"$ref": "#/definitions/ErrorSimulation"}}
+        ],
+        "responses": {
+          "400": {"description": "Validation error", "schema": {"$ref": "#/definitions/ErrorResponse"}},
+          "422": {"description": "Business rule error", "schema": {"$ref": "#/definitions/ErrorResponse"}},
+          "500": {"description": "Unhandled or database error", "schema": {"$ref": "#/definitions/ErrorResponse"}}
+        }
+      }
+    },
+    "/audit": {
+      "get": {
+        "operationId": "getAuditLogs",
+        "summary": "Recent audit trail rows",
+        "parameters": [
+          {"name": "limit", "in": "query", "required": false, "type": "integer", "default": 50}
+        ],
+        "responses": {
+          "200": {"description": "Audit rows", "schema": {"$ref": "#/definitions/AuditList"}}
+        }
+      }
+    },
+    "/errors": {
+      "get": {
+        "operationId": "getErrorLogs",
+        "summary": "Recent exception log rows",
+        "parameters": [
+          {"name": "limit", "in": "query", "required": false, "type": "integer", "default": 50}
+        ],
+        "responses": {
+          "200": {"description": "Error rows", "schema": {"$ref": "#/definitions/ErrorList"}}
+        }
+      }
+    }
+  },
+  "definitions": {
+    "OrderItemRequest": {
+      "type": "object",
+      "properties": {
+        "sku": {"type": "string"},
+        "productName": {"type": "string"},
+        "quantity": {"type": "integer"},
+        "unitPrice": {"type": "number", "format": "double"}
+      },
+      "required": ["sku", "quantity", "unitPrice"]
+    },
+    "OrderRequest": {
+      "type": "object",
+      "properties": {
+        "orderId": {"type": "string"},
+        "customerId": {"type": "string"},
+        "customerName": {"type": "string"},
+        "customerEmail": {"type": "string"},
+        "tier": {"type": "string", "enum": ["STANDARD", "EXPRESS", "VIP"]},
+        "currency": {"type": "string"},
+        "priority": {"type": "string"},
+        "items": {"type": "array", "items": {"$ref": "#/definitions/OrderItemRequest"}}
+      },
+      "required": ["customerId", "customerName", "items"]
+    },
+    "OrderItem": {
+      "type": "object",
+      "properties": {
+        "sku": {"type": "string"},
+        "productName": {"type": "string"},
+        "quantity": {"type": "integer"},
+        "unitPrice": {"type": "number"},
+        "lineTotal": {"type": "number"}
+      }
+    },
+    "Order": {
+      "type": "object",
+      "properties": {
+        "orderId": {"type": "string"},
+        "customerId": {"type": "string"},
+        "customerName": {"type": "string"},
+        "customerEmail": {"type": "string"},
+        "tier": {"type": "string"},
+        "status": {"type": "string"},
+        "currency": {"type": "string"},
+        "subtotal": {"type": "number"},
+        "tax": {"type": "number"},
+        "total": {"type": "number"},
+        "fraudScore": {"type": "integer"},
+        "isExpress": {"type": "boolean"},
+        "correlationId": {"type": "string"},
+        "createdAt": {"type": "string"},
+        "items": {"type": "array", "items": {"$ref": "#/definitions/OrderItem"}}
+      }
+    },
+    "OrderList": {
+      "type": "object",
+      "properties": {
+        "count": {"type": "integer"},
+        "orders": {"type": "array", "items": {"$ref": "#/definitions/Order"}}
+      }
+    },
+    "OrderResult": {
+      "type": "object",
+      "properties": {
+        "orderId": {"type": "string"},
+        "status": {"type": "string"},
+        "route": {"type": "string"},
+        "subtotal": {"type": "number"},
+        "tax": {"type": "number"},
+        "total": {"type": "number"},
+        "fraudScore": {"type": "integer"},
+        "correlationId": {"type": "string"},
+        "message": {"type": "string"}
+      }
+    },
+    "StatusUpdate": {
+      "type": "object",
+      "properties": {
+        "status": {"type": "string", "enum": ["RECEIVED", "PROCESSING", "SHIPPED", "DELIVERED", "CANCELLED"]},
+        "comment": {"type": "string"}
+      },
+      "required": ["status"]
+    },
+    "StatusResult": {
+      "type": "object",
+      "properties": {
+        "orderId": {"type": "string"},
+        "status": {"type": "string"},
+        "mqEventPublished": {"type": "boolean"},
+        "queue": {"type": "string"},
+        "correlationId": {"type": "string"},
+        "updatedAt": {"type": "string"}
+      }
+    },
+    "OrchestrationResult": {
+      "type": "object",
+      "properties": {
+        "orderId": {"type": "string"},
+        "pricing": {"type": "object"},
+        "inventory": {"type": "object"},
+        "asyncReservation": {"type": "object"},
+        "mergedTotal": {"type": "number"},
+        "riskBand": {"type": "string"},
+        "correlationId": {"type": "string"}
+      }
+    },
+    "BatchSummary": {
+      "type": "object",
+      "properties": {
+        "totalRecords": {"type": "integer"},
+        "accepted": {"type": "integer"},
+        "rejected": {"type": "integer"},
+        "items": {"type": "array", "items": {"type": "object"}},
+        "correlationId": {"type": "string"}
+      }
+    },
+    "TransformResult": {
+      "type": "object",
+      "properties": {
+        "orderId": {"type": "string"},
+        "customer": {"type": "object"},
+        "lines": {"type": "array", "items": {"type": "object"}},
+        "sourceFormat": {"type": "string"},
+        "correlationId": {"type": "string"}
+      }
+    },
+    "ErrorSimulation": {
+      "type": "object",
+      "properties": {
+        "errorType": {"type": "string", "enum": ["VALIDATION_ERROR", "BUSINESS_RULE_EXCEPTION", "DB_FAILURE", "UNHANDLED_FAULT"]},
+        "message": {"type": "string"}
+      },
+      "required": ["errorType"]
+    },
+    "ErrorResponse": {
+      "type": "object",
+      "properties": {
+        "errorCode": {"type": "string"},
+        "message": {"type": "string"},
+        "correlationId": {"type": "string"},
+        "timestamp": {"type": "string"},
+        "failedNode": {"type": "string"},
+        "severity": {"type": "string"}
+      }
+    },
+    "AuditList": {
+      "type": "object",
+      "properties": {
+        "count": {"type": "integer"},
+        "entries": {"type": "array", "items": {"type": "object"}}
+      }
+    },
+    "ErrorList": {
+      "type": "object",
+      "properties": {
+        "count": {"type": "integer"},
+        "entries": {"type": "array", "items": {"type": "object"}}
+      }
+    },
+    "Health": {
+      "type": "object",
+      "properties": {
+        "status": {"type": "string"},
+        "server": {"type": "string"},
+        "database": {"type": "string"},
+        "queueManager": {"type": "string"},
+        "queueDepthKnown": {"type": "boolean"},
+        "applications": {"type": "array", "items": {"type": "string"}},
+        "timestamp": {"type": "string"}
+      }
+    }
+  }
+}

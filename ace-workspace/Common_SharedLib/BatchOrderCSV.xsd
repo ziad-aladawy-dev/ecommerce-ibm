@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<xsd:schema xmlns:xsd="http://www.w3.org/2001/XMLSchema"
+            xmlns:dfdl="http://www.ogf.org/dfdl/dfdl-1.0/"
+            xmlns:b="http://com.hub.batch"
+            targetNamespace="http://com.hub.batch"
+            elementFormDefault="qualified">
+
+  <xsd:annotation>
+    <xsd:appinfo source="http://www.ogf.org/dfdl/">
+      <dfdl:format encoding="UTF-8"
+                   representation="text"
+                   separator=","
+                   terminator="%NL;"
+                   lengthKind="delimited"
+                   occursCountKind="parsed"
+                   textNumberRep="standard"
+                   textNumberPattern="0"
+                   textStandardBase="10"
+                   textPadKind="none"
+                   textTrimKind="none"
+                   textBidi="no"
+                   ignoreCase="no"
+                   emptyValueDelimiterPolicy="none"
+                   alignment="1"
+                   leadingSkip="0"
+                   trailingSkip="0"
+                   initiator=""
+                   escapeSchemeRef=""
+                   outputNewLine="%LF;"
+                   documentFinalTerminatorCanBeMissing="yes"
+                   decimalSigned="yes"/>
+    </xsd:appinfo>
+  </xsd:annotation>
+
+  <xsd:element name="BatchOrder">
+    <xsd:complexType>
+      <xsd:sequence>
+        <xsd:element name="Order" maxOccurs="unbounded" minOccurs="0">
+          <xsd:complexType>
+            <xsd:sequence>
+              <xsd:element name="OrderId" type="xsd:string"/>
+              <xsd:element name="CustomerId" type="xsd:string"/>
+              <xsd:element name="CustomerName" type="xsd:string"/>
+              <xsd:element name="Tier" type="xsd:string"/>
+              <xsd:element name="Sku" type="xsd:string"/>
+              <xsd:element name="Quantity" type="xsd:int"/>
+              <xsd:element name="UnitPrice" type="xsd:decimal">
+                <xsd:annotation>
+                  <xsd:appinfo source="http://www.ogf.org/dfdl/">
+                    <dfdl:element textNumberPattern="0.0#" decimalSigned="yes"/>
+                  </xsd:appinfo>
+                </xsd:annotation>
+              </xsd:element>
+              <xsd:element name="Currency" type="xsd:string"/>
+            </xsd:sequence>
+          </xsd:complexType>
+        </xsd:element>
+      </xsd:sequence>
+    </xsd:complexType>
+  </xsd:element>
+
+</xsd:schema>

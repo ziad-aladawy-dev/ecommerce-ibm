@@ -1,0 +1,113 @@
+BROKER SCHEMA com.hub.common
+
+CREATE COMPUTE MODULE ErrorHandler_Compute
+
+	-- Walk InputExceptionList three levels deep and keep the deepest root cause.
+	-- Each level is a separate reference so MOVE does not lose the parent cursor.
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		DECLARE corr CHAR COALESCE(Environment.Variables.CorrelationId, UUIDASCHAR);
+		DECLARE errorText CHAR 'Unhandled exception';
+		DECLARE failedNode CHAR 'Unknown';
+		DECLARE severity CHAR 'ERROR';
+		DECLARE errorNumber INTEGER 0;
+		DECLARE insertOne CHAR '';
+
+		DECLARE l1 REFERENCE TO InputExceptionList;
+		MOVE l1 FIRSTCHILD;
+		WHILE LASTMOVE(l1) DO
+			SET errorText = COALESCE(l1.Text, errorText);
+			SET failedNode = COALESCE(l1.Label, failedNode);
+			SET severity = COALESCE(l1.Severity, severity);
+			IF l1.Number IS NOT NULL THEN
+				SET errorNumber = l1.Number;
+			END IF;
+			IF EXISTS(l1.Insert.*[1]) THEN
+				SET insertOne = FIELDVALUE(l1.Insert.*[1]);
+			END IF;
+
+			DECLARE l2 REFERENCE TO l1;
+			MOVE l2 FIRSTCHILD;
+			WHILE LASTMOVE(l2) DO
+				SET errorText = COALESCE(l2.Text, errorText);
+				SET failedNode = COALESCE(l2.Label, failedNode);
+				SET severity = COALESCE(l2.Severity, severity);
+				IF l2.Number IS NOT NULL THEN
+					SET errorNumber = l2.Number;
+				END IF;
+				IF EXISTS(l2.Insert.*[1]) THEN
+					SET insertOne = FIELDVALUE(l2.Insert.*[1]);
+				END IF;
+
+				DECLARE l3 REFERENCE TO l2;
+				MOVE l3 FIRSTCHILD;
+				WHILE LASTMOVE(l3) DO
+					SET errorText = COALESCE(l3.Text, errorText);
+					SET failedNode = COALESCE(l3.Label, failedNode);
+					SET severity = COALESCE(l3.Severity, severity);
+					IF l3.Number IS NOT NULL THEN
+						SET errorNumber = l3.Number;
+					END IF;
+					IF EXISTS(l3.Insert.*[1]) THEN
+						SET insertOne = FIELDVALUE(l3.Insert.*[1]);
+					END IF;
+					MOVE l3 NEXTSIBLING;
+				END WHILE;
+
+				MOVE l2 NEXTSIBLING;
+			END WHILE;
+
+			MOVE l1 NEXTSIBLING;
+		END WHILE;
+
+		DECLARE errorCode CHAR 'BIP' || CAST(errorNumber AS CHARACTER);
+		IF errorNumber = 0 THEN
+			SET errorCode = 'HUB_UNHANDLED';
+		END IF;
+
+		-- Map the error family to a REST status code.
+		DECLARE httpStatus INTEGER 500;
+		IF POSITION('VALIDATION' IN UPPER(errorText)) > 0 THEN
+			SET httpStatus = 400;
+		ELSEIF POSITION('NOT FOUND' IN UPPER(errorText)) > 0 THEN
+			SET httpStatus = 404;
+		ELSEIF POSITION('BUSINESS' IN UPPER(errorText)) > 0
+			OR POSITION('RULE' IN UPPER(errorText)) > 0 THEN
+			SET httpStatus = 422;
+		END IF;
+
+		-- Best-effort error log. If the DB is unavailable, the flow still replies.
+		BEGIN
+			DECLARE EXIT HANDLER FOR SQLSTATE LIKE '%'
+			BEGIN
+				SET Environment.Variables.ErrorHandler.DbWrite = 'FAILED';
+				SET Environment.Variables.ErrorHandler.SqlState = SQLSTATE;
+				SET Environment.Variables.ErrorHandler.SqlCode = SQLCODE;
+				SET Environment.Variables.ErrorHandler.SqlText = SQLERRORTEXT;
+			END;
+			INSERT INTO Database.ACEHUBDB.dbo.ErrorLogs
+				(CorrelationId, ErrorCode, Message, Severity, FailedNode, HttpStatus, CreatedAt)
+			VALUES
+				(corr, errorCode, SUBSTRING(errorText, 1, 900), severity, failedNode, httpStatus, CURRENT_TIMESTAMP);
+			SET Environment.Variables.ErrorHandler.DbWrite = 'OK';
+		END;
+
+		CREATE FIELD OutputRoot.JSON.Data;
+		DECLARE out REFERENCE TO OutputRoot.JSON.Data;
+		SET out.errorCode = errorCode;
+		SET out.message = errorText;
+		SET out.correlationId = corr;
+		SET out.timestamp = CAST(CURRENT_TIMESTAMP AS CHARACTER FORMAT 'yyyy-MM-dd''T''HH:mm:ss.SSS');
+		SET out.failedNode = failedNode;
+		SET out.severity = severity;
+		SET out.insertValue = insertOne;
+
+		SET OutputRoot.Properties.ContentType = 'application/json';
+		SET OutputLocalEnvironment.Destination.HTTP.ReplyStatusCode = httpStatus;
+		SET Environment.Variables.CorrelationId = corr;
+		SET Environment.Variables.LastErrorCode = errorCode;
+
+		RETURN TRUE;
+	END;
+
+END MODULE;

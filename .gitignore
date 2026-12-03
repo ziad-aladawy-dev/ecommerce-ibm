@@ -1,0 +1,14 @@
+# Build artifacts
+build/
+*.bar
+
+# IBM ACE runtime / deployment output
+ace-runtime/
+
+# Agent session memory
+.agents/
+
+# IDE / OS
+.DS_Store
+Thumbs.db
+*.log

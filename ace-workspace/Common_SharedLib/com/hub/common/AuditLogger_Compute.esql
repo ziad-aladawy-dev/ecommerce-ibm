@@ -1,0 +1,38 @@
+BROKER SCHEMA com.hub.common
+
+CREATE COMPUTE MODULE AuditLogger_Compute
+
+	CREATE FUNCTION Main() RETURNS BOOLEAN
+	BEGIN
+		DECLARE corr CHARACTER COALESCE(Environment.Variables.Audit.CorrelationId,
+			Environment.Variables.CorrelationId, UUIDASCHAR);
+		DECLARE flowName CHARACTER COALESCE(Environment.Variables.Audit.FlowName, 'UnknownFlow');
+		DECLARE action CHARACTER COALESCE(Environment.Variables.Audit.Action, 'PROCESS');
+		DECLARE summary CHARACTER COALESCE(Environment.Variables.Audit.PayloadSummary, '');
+		DECLARE status CHARACTER COALESCE(Environment.Variables.Audit.Status, 'OK');
+
+		IF summary = '' THEN
+			IF EXISTS(InputRoot.*[]) THEN
+				SET summary = 'fields=' || CAST(CARDINALITY(InputRoot.*[]) AS CHARACTER);
+			ELSE
+				SET summary = 'empty';
+			END IF;
+		END IF;
+
+		BEGIN
+			DECLARE EXIT HANDLER FOR SQLSTATE LIKE '%'
+			BEGIN
+				SET Environment.Variables.Audit.DbWrite = 'FAILED';
+				SET Environment.Variables.Audit.SqlState = SQLSTATE;
+			END;
+			INSERT INTO Database.ACEHUBDB.dbo.AuditLogs
+				(CorrelationId, FlowName, Action, PayloadSummary, Status, CreatedAt)
+			VALUES
+				(corr, flowName, action, SUBSTRING(summary, 1, 900), status, CURRENT_TIMESTAMP);
+			SET Environment.Variables.Audit.DbWrite = 'OK';
+		END;
+
+		RETURN TRUE;
+	END;
+
+END MODULE;
